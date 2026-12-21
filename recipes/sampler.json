@@ -1,25 +1,108 @@
 {
-  "name": "sampler",
-  "size_mm": [80, 80],
-  "pen_mm": 0.4,
-  "speed": 2000,
-  "fields": {
-    "lx":  "mod(x, 40) - 20",
-    "ly":  "mod(y, 40) - 20",
-    "d":   "hypot(lx, ly) / 15",
-    "lam": "clip(-0.5*lx/15 - 0.6*ly/15 + 0.62*sqrt(clip(1 - d*d, 0, 1)), 0, 1)",
-    "sph": "where(d < 1, 1 - (0.08 + 0.88*lam), 0.08 + 0.3*(ly + 20)/40)",
-    "edge": "(abs(lx) < 19.2) * (abs(ly) < 19.2)"
+ "name": "sampler",
+ "size_mm": [
+  200,
+  184
+ ],
+ "res": 0.2,
+ "pen_mm": 0.4,
+ "speed": 2000,
+ "fields": {
+  "t1": {
+   "implicit": "Hatchlab_wordmark_261221_v3.3mf",
+   "axis": "z",
+   "z": 12,
+   "mode": "solid",
+   "place": {
+    "cx": 100.0,
+    "cy": 23.0,
+    "scale": 0.6,
+    "rot": 0
+   }
   },
-  "layers": [
-    {"name": "crosshatch", "style": "crosshatch", "sep": 0.9,
-     "tone": {"expr": "sph * edge * (u < 0.5) * (v < 0.5)"}},
-    {"name": "spacing", "style": "spacing", "angle": 30, "sep_min": 0.55, "sep_max": 3.5,
-     "tone": {"expr": "sph * edge * (u > 0.5) * (v < 0.5)"}},
-    {"name": "flow", "style": "flow", "sep_min": 0.55, "sep_max": 3.0, "flow_from": "sph",
-     "tone": {"expr": "sph * edge * (u < 0.5) * (v > 0.5)"}},
-    {"name": "wave", "style": "wave", "sep": 1.2, "freq": 0.7, "cutoff": 0.02,
-     "tone": {"expr": "clip(sph, 0.03, 1) * edge * (u > 0.5) * (v > 0.5)"}}
-  ],
-  "gcode": {"origin_mm": [0, 0]}
+  "t2": {
+   "implicit": "Hatchlab_wordmark_261221_v3.3mf",
+   "axis": "z",
+   "z": 12,
+   "mode": "solid",
+   "place": {
+    "cx": 100.0,
+    "cy": 69.0,
+    "scale": 0.6,
+    "rot": 0
+   }
+  },
+  "t3": {
+   "implicit": "Hatchlab_wordmark_261221_v3.3mf",
+   "axis": "z",
+   "z": 12,
+   "mode": "solid",
+   "place": {
+    "cx": 100.0,
+    "cy": 115.0,
+    "scale": 0.6,
+    "rot": 0
+   }
+  },
+  "t4": {
+   "implicit": "Hatchlab_wordmark_261221_v3.3mf",
+   "axis": "z",
+   "z": 12,
+   "mode": "solid",
+   "place": {
+    "cx": 100.0,
+    "cy": 161.0,
+    "scale": 0.6,
+    "rot": 0
+   }
+  }
+ },
+ "layers": [
+  {
+   "name": "crosshatch",
+   "style": "crosshatch",
+   "tone": "t1",
+   "sep": 0.7,
+   "t_blur": 0.7
+  },
+  {
+   "name": "spacing",
+   "style": "spacing",
+   "tone": "t2",
+   "angle": 30,
+   "sep_min": 0.5,
+   "sep_max": 2.0,
+   "t_blur": 1.3,
+   "t_contrast": 1.6,
+   "t_brightness": 0.12,
+   "min_len": 1.5
+  },
+  {
+   "name": "flow",
+   "style": "flow",
+   "tone": "t3",
+   "flow_from": "t3",
+   "sep_min": 0.45,
+   "sep_max": 2.4,
+   "t_blur": 0.7
+  },
+  {
+   "name": "wave",
+   "style": "wave",
+   "tone": "t4",
+   "sep": 1.0,
+   "freq": 0.7,
+   "cutoff": 0.03,
+   "t_blur": 1.0,
+   "t_contrast": 1.5,
+   "t_brightness": 0.1,
+   "min_len": 1.5
+  }
+ ],
+ "gcode": {
+  "origin_mm": [
+   0,
+   0
+  ]
+ }
 }
