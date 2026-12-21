@@ -1,0 +1,3 @@
+{"name": "voronoi", "size_mm": [100, 100], "pen_mm": 0.4,
+ "fields": {"tone": {"image": "test_forms.png", "gamma": 1.2}},
+ "layers": [{"name": "stipple", "style": "voronoi", "dots": 3000, "iterations": 30, "render": "tsp", "cutoff": 0.04}]}

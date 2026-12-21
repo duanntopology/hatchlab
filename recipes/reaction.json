@@ -1,0 +1,4 @@
+{"name": "reaction", "size_mm": [100, 100], "pen_mm": 0.4,
+ "fields": {"tone": {"image": "test_forms.png", "gamma": 1.1}},
+ "layers": [{"name": "reaction", "style": "reaction", "light": "spots", "dark": "mazes",
+             "feature": 4, "iterations": 6000, "seed": 1, "level": 0.25, "render": "contours"}]}

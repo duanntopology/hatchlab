@@ -1,0 +1,15 @@
+{
+  "name": "fields_demo",
+  "size_mm": [100, 100],
+  "pen_mm": 0.4,
+  "fields": {
+    "tone":  {"expr": "clip(0.15 + 0.75*smoothstep(48, 5, r), 0, 1)"},
+    "n":     {"noise": 25, "octaves": 3, "seed": 4},
+    "swirl": {"expr": "theta + 90 + 35*sin(r/9)"}
+  },
+  "layers": [
+    {"style": "spacing", "angle": "swirl", "sep_min": 0.6, "sep_max": 3.0, "cutoff": 0.05},
+    {"style": "wave", "angle": {"expr": "20 + 60*n"}, "sep": 2.2,
+     "tone": {"expr": "0.3 + 0.7*n"}, "freq": {"expr": "0.3 + 0.6*n"}, "enabled": false}
+  ]
+}

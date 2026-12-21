@@ -1,0 +1,28 @@
+{
+ "name": "spiral",
+ "size_mm": [
+  100,
+  100
+ ],
+ "pen_mm": 0.35,
+ "fields": {
+  "tone": {
+   "image": "test_forms.png",
+   "gamma": 1.1
+  }
+ },
+ "layers": [
+  {
+   "name": "spiral",
+   "style": "spiral",
+   "shape": "spiral",
+   "mode": "wave",
+   "pitch": 1.2,
+   "amp": 0.55,
+   "freq": 0.9,
+   "cx": 50,
+   "cy": 50,
+   "phase_jitter": 0.5
+  }
+ ]
+}

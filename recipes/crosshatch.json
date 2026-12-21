@@ -1,0 +1,11 @@
+{
+  "name": "crosshatch",
+  "size_mm": [100, 100],
+  "pen_mm": 0.4,
+  "fields": {"tone": {"image": "test_forms.png", "gamma": 1.1}},
+  "layers": [
+    {"style": "crosshatch", "sep": 1.0,
+     "levels": [{"above": 0.15, "angle": 45}, {"above": 0.38, "angle": -45},
+                {"above": 0.6, "angle": 0}, {"above": 0.8, "angle": 90}]}
+  ]
+}

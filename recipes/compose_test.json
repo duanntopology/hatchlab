@@ -1,0 +1,172 @@
+{
+ "name": "compose_test",
+ "size_mm": [
+  200,
+  150
+ ],
+ "pen_mm": 0.35,
+ "fields": {
+  "tone": 0.0
+ },
+ "layers": [
+  {
+   "name": "hatch in ellipse",
+   "style": "crosshatch",
+   "sep": 0.9,
+   "color": "#000000",
+   "source": {
+    "image": "test_forms.png",
+    "place": {
+     "x": 10,
+     "y": 10,
+     "w": 80,
+     "h": 80,
+     "rot": 0
+    }
+   },
+   "mask": [
+    {
+     "type": "ellipse",
+     "x": 10,
+     "y": 10,
+     "w": 80,
+     "h": 80,
+     "mode": "include"
+    }
+   ]
+  },
+  {
+   "name": "spiral rotated",
+   "style": "spiral",
+   "pitch": 1.1,
+   "amp": 0.5,
+   "freq": 0.9,
+   "cx": 72.5,
+   "cy": 30,
+   "color": "#0000FF",
+   "source": {
+    "image": "test_forms.png",
+    "place": {
+     "x": 110,
+     "y": 10,
+     "w": 70,
+     "h": 70,
+     "rot": 30
+    }
+   },
+   "mask": [
+    {
+     "type": "rect",
+     "x": 108,
+     "y": 8,
+     "w": 74,
+     "h": 74,
+     "rot": 30,
+     "mode": "include"
+    },
+    {
+     "type": "rect",
+     "x": 135,
+     "y": 35,
+     "w": 20,
+     "h": 20,
+     "rot": 30,
+     "mode": "exclude"
+    }
+   ]
+  },
+  {
+   "name": "truchet tile grid",
+   "style": "truchet",
+   "motif": "arcs",
+   "by": "lines",
+   "tile": 5,
+   "lines_max": 3,
+   "tone": 0.7,
+   "color": "#FF0000",
+   "mask": [
+    {
+     "type": "rect",
+     "x": 10,
+     "y": 100,
+     "w": 30,
+     "h": 20,
+     "stage": "object"
+    }
+   ],
+   "array": {
+    "type": "grid",
+    "nx": 4,
+    "ny": 2,
+    "dx": 32,
+    "dy": 22,
+    "stagger": 0.5
+   }
+  },
+  {
+   "name": "polar petals",
+   "style": "flowfield",
+   "mode": "even",
+   "scale": 15,
+   "swirl": 1,
+   "sep_min": 0.8,
+   "sep_max": 0.8,
+   "tone": 0.8,
+   "color": "#00E000",
+   "mask": [
+    {
+     "type": "ellipse",
+     "x": 165,
+     "y": 100,
+     "w": 8,
+     "h": 22
+    }
+   ],
+   "array": {
+    "type": "polar",
+    "n": 8,
+    "cx": 169,
+    "cy": 125,
+    "span": 360,
+    "rotate": true
+   }
+  },
+  {
+   "name": "disc grid in page oval",
+   "style": "spiral",
+   "pitch": 0.9,
+   "mode": "plain",
+   "cutoff": 0.0,
+   "cx": 31.5,
+   "cy": 81,
+   "tone": 0.6,
+   "color": "#FF8000",
+   "mask": [
+    {
+     "type": "ellipse",
+     "x": 55,
+     "y": 113,
+     "w": 8,
+     "h": 8,
+     "stage": "object"
+    },
+    {
+     "type": "ellipse",
+     "x": 52,
+     "y": 104,
+     "w": 95,
+     "h": 40,
+     "stage": "page"
+    }
+   ],
+   "array": {
+    "type": "grid",
+    "nx": 10,
+    "ny": 4,
+    "dx": 10,
+    "dy": 10,
+    "stagger": 0.5
+   }
+  }
+ ]
+}

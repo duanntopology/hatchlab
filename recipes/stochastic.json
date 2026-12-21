@@ -1,0 +1,25 @@
+{
+ "name": "stochastic",
+ "size_mm": [
+  100,
+  100
+ ],
+ "pen_mm": 0.4,
+ "fields": {
+  "tone": {
+   "image": "test_forms.png",
+   "gamma": 1.2
+  }
+ },
+ "layers": [
+  {
+   "name": "scribble",
+   "style": "stochastic",
+   "mode": "scribble",
+   "sep": 0.9,
+   "cutoff": 0.06,
+   "loop": 0.6,
+   "hop": 8
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "name": "laser_dither",
+ "size_mm": [100, 100],
+ "res": 0.2,
+ "pen_mm": 0.15,
+ "speed": 1200,
+ "travel_speed": 6000,
+ "machine": "laser",
+ "laser": {"s_max": 1000, "mode": "M4", "air": false},
+ "fields": {"tone": {"image": "test_forms.png", "fit": "cover"}},
+ "layers": [
+  {"style": "scan", "name": "dithered scan", "sep": 0.15, "angle": 0, "speed": 1200,
+   "p_min": 0, "p_max": 30, "p_off": 0.02, "p_step": 0.5, "passes": 1,
+   "dither": "floyd", "dot": 0.15}
+ ],
+ "gcode": {"origin_mm": [0, 0], "start": "current", "anchor": "c"}
+}

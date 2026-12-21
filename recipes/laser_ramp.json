@@ -1,0 +1,16 @@
+{
+ "name": "laser_ramp",
+ "size_mm": [100, 20],
+ "res": 0.25,
+ "pen_mm": 0.1,
+ "speed": 3000,
+ "travel_speed": 6000,
+ "machine": "laser",
+ "laser": {"s_max": 1000, "mode": "M4", "air": false},
+ "fields": {"tone": {"expr": "floor(u*10)/9"}},
+ "layers": [
+  {"style": "scan", "name": "ramp", "sep": 0.12, "angle": 0, "speed": 3000,
+   "p_min": 5, "p_max": 40, "p_off": 0.01, "p_step": 0.5, "passes": 1}
+ ],
+ "gcode": {"origin_mm": [0, 0]}
+}

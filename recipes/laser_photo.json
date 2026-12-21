@@ -1,0 +1,18 @@
+{
+ "name": "laser_photo",
+ "size_mm": [100, 100],
+ "res": 0.2,
+ "pen_mm": 0.1,
+ "speed": 3000,
+ "travel_speed": 6000,
+ "machine": "laser",
+ "laser": {"s_max": 1000, "mode": "M4", "air": false},
+ "fields": {"tone": {"image": "test_forms.png", "fit": "cover"}},
+ "layers": [
+  {"style": "scan", "name": "greyscale scan", "sep": 0.12, "angle": 0, "speed": 3000,
+   "p_min": 3, "p_max": 35, "p_off": 0.04, "p_step": 0.4, "passes": 1},
+  {"style": "outline", "name": "outline", "color": "#FF0000", "mode": "levels", "levels": [0.5], "enabled": false,
+   "speed": 1500, "power": 1, "p_min": 0, "p_max": 25, "p_off": 0, "p_step": 2}
+ ],
+ "gcode": {"origin_mm": [0, 0]}
+}

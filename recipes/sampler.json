@@ -1,0 +1,25 @@
+{
+  "name": "sampler",
+  "size_mm": [80, 80],
+  "pen_mm": 0.4,
+  "speed": 2000,
+  "fields": {
+    "lx":  "mod(x, 40) - 20",
+    "ly":  "mod(y, 40) - 20",
+    "d":   "hypot(lx, ly) / 15",
+    "lam": "clip(-0.5*lx/15 - 0.6*ly/15 + 0.62*sqrt(clip(1 - d*d, 0, 1)), 0, 1)",
+    "sph": "where(d < 1, 1 - (0.08 + 0.88*lam), 0.08 + 0.3*(ly + 20)/40)",
+    "edge": "(abs(lx) < 19.2) * (abs(ly) < 19.2)"
+  },
+  "layers": [
+    {"name": "crosshatch", "style": "crosshatch", "sep": 0.9,
+     "tone": {"expr": "sph * edge * (u < 0.5) * (v < 0.5)"}},
+    {"name": "spacing", "style": "spacing", "angle": 30, "sep_min": 0.55, "sep_max": 3.5,
+     "tone": {"expr": "sph * edge * (u > 0.5) * (v < 0.5)"}},
+    {"name": "flow", "style": "flow", "sep_min": 0.55, "sep_max": 3.0, "flow_from": "sph",
+     "tone": {"expr": "sph * edge * (u < 0.5) * (v > 0.5)"}},
+    {"name": "wave", "style": "wave", "sep": 1.2, "freq": 0.7, "cutoff": 0.02,
+     "tone": {"expr": "clip(sph, 0.03, 1) * edge * (u > 0.5) * (v > 0.5)"}}
+  ],
+  "gcode": {"origin_mm": [0, 0]}
+}

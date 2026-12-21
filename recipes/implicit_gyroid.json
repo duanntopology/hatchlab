@@ -1,0 +1,13 @@
+{
+ "name": "implicit_gyroid",
+ "size_mm": [100, 100],
+ "res": 0.25,
+ "pen_mm": 0.4,
+ "fields": {
+  "tone": {"implicit": "gyroid_sphere.3mf", "axis": "z", "z": 4, "mode": "solid"}
+ },
+ "layers": [
+  {"style": "outline", "name": "section outline", "color": "#FF0000", "mode": "levels", "levels": [0.5]},
+  {"style": "crosshatch", "name": "section hatch", "sep": 0.8, "angle": 45}
+ ]
+}

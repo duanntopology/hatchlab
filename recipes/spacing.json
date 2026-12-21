@@ -1,0 +1,9 @@
+{
+  "name": "spacing",
+  "size_mm": [100, 100],
+  "pen_mm": 0.4,
+  "fields": {"tone": {"image": "test_forms.png", "gamma": 1.2}},
+  "layers": [
+    {"style": "spacing", "angle": 30, "sep_min": 0.55, "sep_max": 4.0, "cutoff": 0.08}
+  ]
+}

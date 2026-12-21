@@ -1,0 +1,15 @@
+{
+ "name": "fdm_dome",
+ "size_mm": [80, 80],
+ "res": 0.2,
+ "pen_mm": 0.45,
+ "machine": "fdm",
+ "fdm": {"layer_h": 0.2, "first_h": 0.28, "line_w": 0.45, "z_from": 10, "z_to": 16},
+ "fields": {
+  "tone": {"implicit": "sphere_graph.3mf", "axis": "z", "z": 20, "mode": "solid"}
+ },
+ "layers": [
+  {"style": "perimeters", "name": "walls", "count": 2, "color": "#FF0000"},
+  {"style": "wave", "name": "wave infill", "sep": 2.2, "amp": 0.8, "freq": 0.35, "angle": "45 + 90 * (layer % 2)"}
+ ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "intaglio",
+  "size_mm": [100, 100],
+  "pen_mm": 0.35,
+  "fields": {"tone": {"image": "test_forms.png", "gamma": 1.1}},
+  "layers": [
+    {"name": "intaglio", "style": "intaglio", "follow": "contour", "flow_blur": 3,
+     "sep": 1.5, "w_max": 1.25, "gamma": 1.0, "cutoff": 0.06,
+     "cross_above": 0.6, "cross_angle": 70}
+  ]
+}

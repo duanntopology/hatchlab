@@ -1,0 +1,29 @@
+{
+ "name": "voronoi_cells",
+ "size_mm": [
+  100,
+  100
+ ],
+ "pen_mm": 0.4,
+ "fields": {
+  "tone": {
+   "image": "test_forms.png",
+   "gamma": 1.2
+  }
+ },
+ "layers": [
+  {
+   "name": "cells",
+   "style": "voronoi",
+   "render": "holes",
+   "place": "spiral",
+   "dots": 1200,
+   "gradient": 0.8,
+   "iterations": 4,
+   "web": 0.6,
+   "web_dark": 0.6,
+   "round": 0.4,
+   "cutoff": 0
+  }
+ ]
+}

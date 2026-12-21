@@ -1,0 +1,99 @@
+{
+ "name": "test slice implicit",
+ "size_mm": [
+  300,
+  300
+ ],
+ "res": 0.25,
+ "pen_mm": 0.45,
+ "speed": 2000,
+ "travel_speed": 6000,
+ "fields": {
+  "tone": {
+   "implicit": "gyroid_sphere.3mf",
+   "axis": "z",
+   "mode": "solid",
+   "range": 5,
+   "place": {
+    "scale": 1.38,
+    "rot": 0
+   },
+   "z": 0
+  },
+  "sdf": {
+   "implicit": "gyroid_sphere.3mf",
+   "axis": "z",
+   "mode": "raw",
+   "range": 5,
+   "place": {
+    "scale": 1.38,
+    "rot": 0
+   },
+   "z": 0
+  }
+ },
+ "layers": [
+  {
+   "style": "flow",
+   "name": "flow",
+   "color": "#000000",
+   "enabled": true,
+   "sep_min": 0.55,
+   "sep_max": 3.5,
+   "gamma": 1,
+   "cutoff": 0.06,
+   "flow_blur": 3,
+   "flow_smooth": 2,
+   "fallback": 45,
+   "speed": 2000,
+   "smooth": 0,
+   "min_len": 0,
+   "simplify": 0.03,
+   "t_contrast": 1,
+   "t_brightness": 0,
+   "t_gamma": 1,
+   "t_blur": 0,
+   "mode": "contour"
+  },
+  {
+   "style": "perimeters",
+   "name": "perimeters",
+   "color": "#0000FF",
+   "enabled": true,
+   "count": 1,
+   "offset": 0,
+   "speed": 2000,
+   "smooth": 0,
+   "min_len": 0,
+   "simplify": 0.03,
+   "t_contrast": 1,
+   "t_brightness": 0,
+   "t_gamma": 1,
+   "t_blur": 0
+  }
+ ],
+ "gcode": {
+  "origin_mm": [
+   0,
+   0
+  ]
+ },
+ "machine": "fdm",
+ "fdm": {
+  "layer_h": 0.2,
+  "first_h": 0.2,
+  "line_w": 0.45,
+  "temp": 220,
+  "bed_temp": 55,
+  "speed": 50,
+  "wall_speed": 35,
+  "first_speed": 20,
+  "retract": 0.8,
+  "skirt": 2,
+  "z_from": null,
+  "z_to": null,
+  "bed_mesh": true,
+  "printer": "h2s",
+  "plate": "Textured PEI Plate"
+ }
+}

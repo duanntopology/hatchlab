@@ -1,0 +1,47 @@
+{
+ "name": "outline_hatch",
+ "size_mm": [
+  100,
+  100
+ ],
+ "pen_mm": 0.4,
+ "fields": {
+  "tone": {
+   "image": "test_forms.png",
+   "gamma": 1.1
+  }
+ },
+ "layers": [
+  {
+   "name": "outline",
+   "style": "outline",
+   "mode": "levels",
+   "levels": [
+    0.3,
+    0.6
+   ],
+   "smooth": 0.4,
+   "min_len": 3,
+   "simplify": 0.05,
+   "color": "#FF0000",
+   "t_blur": 0.6
+  },
+  {
+   "name": "edges",
+   "style": "outline",
+   "mode": "edges",
+   "detail": 1.2,
+   "strength": 0.2,
+   "smooth": 0.4,
+   "min_len": 3,
+   "color": "#00E000",
+   "enabled": false
+  },
+  {
+   "name": "hatch",
+   "style": "crosshatch",
+   "sep": 1.0,
+   "color": "#000000"
+  }
+ ]
+}

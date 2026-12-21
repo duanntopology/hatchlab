@@ -1,0 +1,3 @@
+{"name": "hilbert", "size_mm": [100, 100], "pen_mm": 0.4,
+ "fields": {"tone": {"image": "test_forms.png", "gamma": 1.1}},
+ "layers": [{"name": "hilbert", "style": "hilbert", "sep_min": 0.7, "sep_max": 6.5, "gamma": 1.0}]}
