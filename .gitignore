@@ -17,6 +17,7 @@
 
 !/models/
 /models/*
+!/models/Hatchlab_wordmark_261221_v3.3mf
 !/models/gyroid_sphere.3mf
 !/models/mesh_only.3mf
 !/models/mesh_shell.3mf
@@ -26,6 +27,7 @@
 !/recipes/
 /recipes/*
 !/recipes/test_forms.png
+!/recipes/hatchlab_wordmark.png
 !/recipes/compose_test.json
 !/recipes/contours.json
 !/recipes/crosshatch.json

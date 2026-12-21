@@ -97,6 +97,10 @@ Examples: `"angle": {"expr": "theta + 90"}` gives concentric circles, `"angle": 
 
 Recipes live in `recipes/`. `make_test_image.py` makes `recipes/test_forms.png`, the test image the example recipes use.
 
+The page opens on `recipes/hatchlab_wordmark.png`, and Tone → 3MF starts on `models/Hatchlab_wordmark_261221_v3.3mf`,
+the same wordmark as a 3D model with a gyroid inside. Both are set by constants at the top of the script in
+`ui/index.html` (`DEFAULT_IMG`, `DEFAULT_3MF`, `DEFAULT_PAGE`).
+
 ## Laser mode (power from a field)
 Export → Output → **Laser**. Every line then carries its own power, sampled from a field
 along its length (`hatchlab.laser_power`), so any style can burn: darker tone = more power.
@@ -313,3 +317,7 @@ expose the port to a network, and do not open recipes from people you do not tru
 ## Licence
 
 MIT, see [LICENSE](LICENSE). Copyright (c) 2026 Duann Scott, Bits to Atoms.
+
+The hatchlab wordmark (`recipes/hatchlab_wordmark.png` and `models/Hatchlab_wordmark_261221_v3.3mf`) is the project's
+logo: (c) 2026 Duann Scott, all rights reserved, as its own 3MF metadata says. It is here so the page has something to
+open on, and is not covered by the MIT licence.
