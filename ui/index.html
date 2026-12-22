@@ -774,18 +774,40 @@ async function doRender() {
   renderBtn(st.textContent === "preview cancelled" ? "render" : null);
   if (again) { again = false; doRender(); }
 }
+// Browser version: hand the LightBurn project to the helper on this computer (the Bits to Atoms tools' helper,
+// kirigami_helper.py on port 8112), which saves it and opens it in LightBurn. Looked for only when asked.
+const LB_HELPER = "http://127.0.0.1:" + (/^\d{2,5}$/.test(new URLSearchParams(location.search).get("helper") || "") ? new URLSearchParams(location.search).get("helper") : "8112");   // ?helper=PORT: a helper started on another port
+async function sendLightBurn(path, out) {
+  const say = (m, bad) => { out.textContent = m; out.style.color = bad ? "#b33" : ""; };
+  say("looking for the helper on this computer…");
+  let st = null;
+  try { st = await (await serverFetch(LB_HELPER + "/api/status", {cache: "no-store"})).json(); } catch {}
+  if (!st || !st.ok) return say("No helper answered on this computer. A web page cannot start LightBurn by itself: run python3 kirigami_helper.py (github.com/duanntopology/kirigami) and send again" +
+    (window.top !== window ? ", or open hatchlab full screen and send from there" : "") + ". Without it, download the LightBurn project and double-click it.", true);
+  if (!(st.apps || []).some(a => a.id === "lightburn")) return say("LightBurn was not found on this computer.", true);
+  if (!confirm("Open in LightBurn? It replaces LightBurn's current project (LightBurn asks first when that has unsaved changes). Not while a job is running.")) return say("");
+  say("sending…");
+  try {
+    const text = await WEB.fileText(path);
+    const j = await (await serverFetch(LB_HELPER + "/api/send", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({app: "lightburn", name: path.split("/").pop(), text, add: false})})).json();
+    say(j.ok ? j.message + " Saved as " + j.path : (j.error || "The helper could not send the file."), !j.ok);
+  } catch (e) { say("The helper stopped answering: " + e.message, true); }
+}
 function showErr(m) { const st = document.getElementById("status"); st.textContent = m.split("\n")[0].slice(0, 140); st.className = "err"; }
 function showStats(j) {
   const el = document.getElementById("stats");
   const t = j.total;
   const mv = t.moves !== undefined ? ` · ${t.moves} moves` + (t.moves !== t.moves_plain ? ` (${t.moves_plain} without arcs)` : "") : "";
+  // the page is W × H; the lines on it are usually smaller, and that is the size LightBurn reports for the SVG or G-code
+  const dz = t.drawn_mm ? `<span class="tot" title="The size of the lines themselves. LightBurn measures this when it opens the SVG or G-code; the page (Canvas size) is ${+S.W} × ${+S.H} mm.">${t.laser ? "burn" : "drawing"} ${t.drawn_mm[0]} × ${t.drawn_mm[1]} mm</span>` : "";
   if (t.laser) {
     const warn = t.cmd_rate > 150 ? `<span class="tot" style="color:#b33">⚠ ~${t.cmd_rate} G-code lines/s: GRBL over USB may fall behind and pause mid-line (dark blobs). Slow down, or use bigger dots / Power detail.</span>` : "";
-    el.innerHTML = warn + `<span class="tot">LASER · ${t.strokes} lines · ${t.burn_m} m burning · ~${t.minutes} min${mv}${t.cmd_rate ? ` · ${t.cmd_rate} lines/s` : ""}</span>` +
+    el.innerHTML = warn + dz + `<span class="tot">LASER · ${t.strokes} lines · ${t.burn_m} m burning · ~${t.minutes} min${mv}${t.cmd_rate ? ` · ${t.cmd_rate} lines/s` : ""}</span>` +
       j.layers.map(l => `<span class="l"><span class="swatch" style="background:${l.color}"></span>${esc(l.name)}: ${l.burn_m} m burn${l.passes > 1 ? ` × ${l.passes} passes` : ""}, ${l.minutes} min</span>`).join("");
     return;
   }
-  el.innerHTML = `<span class="tot">${t.strokes} pen lifts · ${t.draw_m} m ink · ~${t.minutes} min${mv}</span>` +
+  el.innerHTML = dz + `<span class="tot">${t.strokes} pen lifts · ${t.draw_m} m ink · ~${t.minutes} min${mv}</span>` +
     j.layers.map(l => `<span class="l"><span class="swatch" style="background:${l.color}"></span>${esc(l.name)}: ${l.strokes} lifts, ${l.draw_m} m, ${l.minutes} min</span>`).join("");
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c])); }
@@ -1040,19 +1062,32 @@ function build() {
   const exOut = h("div", {class: "paths"});
   const exB = h("button", {class: "primary", onclick: async () => {
     document.getElementById("status").textContent = "exporting…";
-    const r = await fetch("/api/export", {method: "POST", body: JSON.stringify({recipe: toRecipe(), name: S.name})});
+    const r = await fetch("/api/export", {method: "POST", body: JSON.stringify({recipe: toRecipe(), name: S.name, lb_origin: [PAPER_MM[0], PAPER_MM[1]]})});
     const j = await r.json();
     if (j.error) return showErr(j.error);
     document.getElementById("status").textContent = "exported";
     exOut.innerHTML = "";
-    if (WEB) return exOut.append(h("div", {class: "hint"}, "Made in your browser. Download:"),
-      h("div", {style: "display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"}, ...[["SVG", j.svg], ["G-code", j.gcode], ["Preview PNG", j.png], ["Recipe", j.recipe]].map(([t, f]) =>
-        h("button", {class: "small", title: f.split("/").pop(), onclick: () => WEB.download(f).catch(e => showErr(String(e)))}, t))));
-    exOut.append(h("div", {}, j.svg), h("div", {}, j.gcode),
-      h("div", {style: "display:flex;gap:6px;margin-top:6px"},
-        h("button", {class: "small", onclick: () => fetch("/api/reveal", {method: "POST", body: JSON.stringify({path: j.svg})})}, "Show in Finder"),
-        h("button", {class: "small", title: "LightBurn replaces its open project - not while a job is running",
-          onclick: () => { if (confirm("Open in LightBurn? It replaces LightBurn's current project - not while a job is running.")) fetch("/api/lightburn", {method: "POST", body: JSON.stringify({path: j.svg})}); }}, "Open in LightBurn")));
+    const dm = j.total && j.total.drawn_mm;
+    const sizes = h("div", {class: "hint"}, (dm ? `The ${S.machine === "laser" ? "burn" : "drawing"} is ${dm[0]} × ${dm[1]} mm on a ${+S.W} × ${+S.H} mm page. ` : "") +
+      `The LightBurn project keeps that size and hatchlab's stroke order. The page comes along as a frame that is never output, front-left corner at X${j.lb_origin[0]} Y${j.lb_origin[1]}: drag the group where you want it.` +
+      (S.machine === "laser" ? " It gives each layer one power (the layer's strongest): a power ramp is only in the G-code." : ""));
+    const lbTitle = "Opens the project in LightBurn. It replaces LightBurn's open project (LightBurn asks first when that has unsaved changes). Not while a job is running.";
+    if (WEB) {
+      const lbOut = h("div", {class: "hint"});
+      return exOut.append(sizes,
+        h("div", {style: "display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"},
+          h("button", {class: "small primary", title: lbTitle + " Needs the helper running on this computer.", onclick: () => sendLightBurn(j.lbrn, lbOut)}, "Send to LightBurn")),
+        lbOut,
+        h("div", {class: "hint"}, "Made in your browser. Download:"),
+        h("div", {style: "display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"}, ...[["LightBurn project", j.lbrn], ["SVG", j.svg], ["G-code", j.gcode], ["Preview PNG", j.png], ["Recipe", j.recipe]].map(([t, f]) =>
+          h("button", {class: "small", title: f.split("/").pop(), onclick: () => WEB.download(f).catch(e => showErr(String(e)))}, t))));
+    }
+    const openLB = path => { if (confirm("Open in LightBurn? It replaces LightBurn's current project - not while a job is running.")) fetch("/api/lightburn", {method: "POST", body: JSON.stringify({path})}); };
+    exOut.append(h("div", {}, j.lbrn), h("div", {}, j.svg), h("div", {}, j.gcode), sizes,
+      h("div", {style: "display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"},
+        h("button", {class: "small", onclick: () => fetch("/api/reveal", {method: "POST", body: JSON.stringify({path: j.lbrn})})}, "Show in Finder"),
+        h("button", {class: "small primary", title: lbTitle, onclick: () => openLB(j.lbrn)}, "Open in LightBurn"),
+        h("button", {class: "small", title: "The SVG instead: LightBurn re-plans the order itself and measures only the lines", onclick: () => openLB(j.svg)}, "SVG in LightBurn")));
   }}, "Export SVG + G-code");
   // --- robot arm (CLAWDE): loads the drawing on its Draw page; the operator presses Draw there
   const armOut = h("div", {class: "paths"});
@@ -1189,7 +1224,7 @@ function build() {
     numRow(S.machine === "laser" ? "Burn speed" : "Draw speed", () => S.speed, v => S.speed = v, 300, S.machine === "laser" ? 12000 : 6000, 100),
     h("div", {class: "row wide"}, h("label", {title: "replace curved runs with true arcs: G2/G3 in G-code, arcs in SVG"}, "Arc fitting"), h("span", {}, arcCb)),
     S.arcs ? numRow("Arc tolerance (mm)", () => S.arcTol, v => S.arcTol = v, 0.005, 0.2, 0.005) : null,
-    S.machine === "laser" ? null : h("div", {class: "hint"}, "SVG: import in LightBurn, set each layer to Line mode. G-code: Laser panel → Run GCode (draws from machine 0,0)."),
+    S.machine === "laser" ? null : h("div", {class: "hint"}, "LightBurn project: opens at true size with speed and power set, strokes in hatchlab's order; move it into place there. SVG: import in LightBurn, set each layer to Line mode. G-code: Laser panel → Run GCode (draws from machine 0,0)."),
     exB, exOut,
     S.machine === "laser" || WEB ? null : h("div", {style: "margin-top:10px"}, armPick, armB, armOut)]));
   document.getElementById("title").textContent = S.name;

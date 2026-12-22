@@ -181,6 +181,13 @@ export async function modelBlob(p) {
   return r.blob();
 }
 
+// the text of a file the worker wrote (an export), to hand to another program
+export async function fileText(path) {
+  const r = await send("GET", "/web/file?p=" + encodeURIComponent(path), {}, null);
+  if (!r.ok) throw new Error("could not read " + path);
+  return r.text();
+}
+
 // save a file the worker wrote (an export) to the user's computer
 export async function download(path) {
   const r = await send("GET", "/web/file?p=" + encodeURIComponent(path), {}, null);

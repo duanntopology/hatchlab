@@ -161,11 +161,32 @@ def render(recipe, ticket=None):
         total["cmd_rate"] = max((s.get("cmd_rate", 0) for s in stats), default=0)
     total["moves"] = moves
     total["moves_plain"] = moves_plain
+    b = hatchlab.bounds(layers)                 # what a program that opens the file measures: the drawing, not the page
+    total["drawn_mm"] = [round(b[2] - b[0], 1), round(b[3] - b[1], 1)] if b else None
     return {"svg": svg, "tone": tone, "layers": stats, "total": total, "note": note,
             "ms": int((time.time() - t0) * 1000)}, (grid, F, layers, fit)
 
 
-def export(recipe, name):
+def _lb_path(base):
+    """where the LightBurn project goes: <name>_hatchlab.lbrn2, or the next free _vN when that file
+    has been saved from LightBurn since (it then holds the placement and settings made there)"""
+    n = 1
+    while True:
+        path = base + "_hatchlab" + ("" if n == 1 else f"_v{n}") + ".lbrn2"
+        if not os.path.exists(path):
+            return path
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                head = f.read(4000)
+        except OSError:
+            head = "DeviceName="
+        if "DeviceName=" not in head and "<Thumbnail" not in head and "<VariableText" not in head:
+            return path                         # hatchlab's own file, untouched: a new export replaces it
+        n += 1
+
+
+def export(recipe, name, lb_origin=None):
+    """lb_origin = where the page's front-left corner goes in the LightBurn project (workspace mm)"""
     name = _clean(name, "hatch")
     res, (grid, F, layers, fit) = render(recipe)
     W, H = recipe["size_mm"]
@@ -180,8 +201,14 @@ def export(recipe, name):
                          job=recipe.get("gcode") or {}, W=W)
     with open(base + "_recipe.json", "w") as f:
         json.dump(recipe, f, indent=1)
-    return {"svg": base + ".svg", "gcode": base + ".gcode", "png": base + "_preview.png",
-            "recipe": base + "_recipe.json", "total": res["total"]}
+    try:
+        lbo = (float(lb_origin[0]), float(lb_origin[1]))
+    except (TypeError, ValueError, IndexError):
+        lbo = (0.0, 0.0)
+    lb = _lb_path(base)
+    hatchlab.write_lbrn(lb, W, H, layers, lbo, name)
+    return {"svg": base + ".svg", "gcode": base + ".gcode", "png": base + "_preview.png", "lbrn": lb,
+            "recipe": base + "_recipe.json", "total": res["total"], "lb_origin": list(lbo)}
 
 
 ARM = os.environ.get("CLAWDE_URL", "http://127.0.0.1:8099")     # clawded.py, the robot arm's server
@@ -475,7 +502,7 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {"stopped": cancel_preview()})
             if p == "/api/export":
                 b = self._json()
-                return self._send(200, export(b["recipe"], b.get("name")))
+                return self._send(200, export(b["recipe"], b.get("name"), b.get("lb_origin")))
             if p.startswith("/api/recipe/"):
                 from urllib.parse import unquote
                 name = _clean(unquote(p.rsplit("/", 1)[1]))      # "a b" -> a_b, not a_20b
@@ -593,7 +620,7 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200 if r.startswith("ok") else 400, {"reply": r} if r.startswith("ok") else {"error": r})
             if p == "/api/lightburn":
                 path = os.path.realpath(self._json()["path"])
-                if path.startswith(OUT + os.sep) and path.endswith(".svg"):
+                if path.startswith(OUT + os.sep) and path.endswith((".svg", ".lbrn2")):
                     subprocess.run(["open", "-a", "LightBurn", path], check=False)
                 return self._send(200, {"ok": True})
         except Exception as e:                                   # report, don't die

@@ -515,6 +515,133 @@ def _svg_laser(L, line_mm, bins=16):
     return out
 
 
+def bounds(layers):
+    """(x0, y0, x1, y1) of everything drawn, page mm (y down); None when nothing is drawn.
+    A laser stroke counts only where the beam is on."""
+    lo, hi = None, None
+    for L in layers:
+        pw = L.get("power")
+        for i, s in enumerate(L["strokes"]):
+            s = np.asarray(s, dtype=float)
+            if len(s) < 2:
+                continue
+            if pw is not None:
+                on = np.asarray(pw[i]) > 0
+                keep = np.zeros(len(s), bool)
+                keep[:-1] |= on
+                keep[1:] |= on
+                s = s[keep]
+                if not len(s):
+                    continue
+            a, b = s.min(axis=0), s.max(axis=0)
+            lo = a if lo is None else np.minimum(lo, a)
+            hi = b if hi is None else np.maximum(hi, b)
+    if lo is None:
+        return None
+    return float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1])
+
+
+LB_FRAME = 29            # LightBurn layer the page frame goes on: its output is off, so it is never drawn or burnt
+
+
+def _lb_runs(L):
+    """the layer's strokes as LightBurn takes them, in hatchlab's order: a pen stroke whole,
+    a laser stroke cut only where the beam is off"""
+    pw = L.get("power")
+    for i, s in enumerate(L["strokes"]):
+        s = np.asarray(s, dtype=float)
+        if len(s) < 2:
+            continue
+        if pw is None:
+            yield s
+            continue
+        on = np.asarray(pw[i]) > 0
+        j, n = 0, len(on)
+        while j < n:
+            if not on[j]:
+                j += 1
+                continue
+            k = j
+            while k + 1 < n and on[k + 1]:
+                k += 1
+            yield s[j:k + 2]
+            j = k + 1
+
+
+def lbrn_text(W, H, layers, origin=(0, 0), title=""):
+    """a LightBurn project (.lbrn2) of the drawing at its true size, the page's front-left
+    corner at `origin` in LightBurn's workspace (mm, Y up).
+
+    What an SVG loses on the way in is kept here: every stroke is one LightBurn path, in the
+    order hatchlab planned them, and the project's own optimisation settings are set to cut in
+    that order. A rectangle the size of the page comes along on a layer with its output off,
+    so the whole thing selects and moves as the page and measures W x H.
+
+    One LightBurn layer per colour, with the layer's speed. A pen layer gets the power that
+    pen_proxy reads as its pen height (and its changer pen); a laser layer gets its strongest
+    power: LightBurn gives a layer one power, so a power ramp is only in the G-code."""
+    ox, oy = float(origin[0]), float(origin[1])
+    esc = lambda s: str(s).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+    slots, cuts, shapes, used = {}, [], [], set()
+    for L in layers:
+        if not any(len(s) >= 2 for s in L["strokes"]):
+            continue
+        col = str(L.get("color", "#000000")).upper()
+        if col not in slots:
+            want = LB_COLOURS.index(col) if col in LB_COLOURS else None
+            if want is None or want in used:
+                want = next(i for i in range(LB_FRAME) if i not in used)
+            used.add(want)
+            slots[col] = want
+            try:
+                speed = float(L.get("speed")) / 60.0
+            except (TypeError, ValueError):
+                speed = 2000 / 60.0
+            if L.get("power") is not None:
+                power = 100.0 * max((float(np.max(p)) for p in L["power"] if len(p)), default=1.0)
+            else:                                   # pen_proxy: 100 % = calibrated pen down, 0 % = up (35 deg, 1.8 deg / mm)
+                power = max(0.0, min(100.0, (35 - 1.8 * float(L.get("pen_z", 0) or 0)) / 35 * 100))
+                if L.get("pen"):                    # pen_changer reads the digit after the point as the pen
+                    power = min(90, int(power)) + int(L["pen"]) / 10.0
+            passes = max(1, int(L.get("passes", 1) or 1))
+            cuts.append(f'    <CutSetting type="Cut">\n        <index Value="{want}"/>\n        <name Value="{esc(L["name"])}"/>\n'
+                        f'        <minPower Value="{power:.4g}"/>\n        <maxPower Value="{power:.4g}"/>\n        <maxPower2 Value="20"/>\n'
+                        f'        <speed Value="{speed:.4g}"/>\n'
+                        + (f'        <numPasses Value="{passes}"/>\n' if passes > 1 else "")
+                        + f'        <priority Value="{len(cuts)}"/>\n    </CutSetting>\n')
+        slot = slots[col]
+        for s in _lb_runs(L):
+            verts = "".join(f"V{ox + x:.3f} {oy + H - y:.3f}c0x1c1x1" for x, y in s)
+            prims = "".join(f"L{i} {i + 1}" for i in range(len(s) - 1))
+            shapes.append(f'            <Shape Type="Path" CutIndex="{slot}">\n                <XForm>1 0 0 1 0 0</XForm>\n'
+                          f'                <VertList>{verts}</VertList>\n                <PrimList>{prims}</PrimList>\n            </Shape>\n')
+    b = bounds(layers)
+    drawn = f"drawing {b[2] - b[0]:.1f} x {b[3] - b[1]:.1f} mm, " if b else ""
+    note = f"hatchlab{' ' + title if title else ''}: page {W:g} x {H:g} mm, {drawn}page front-left corner at X{ox:g} Y{oy:g}. " \
+           f"The page frame is on layer {LB_FRAME:02d} with its output off. Strokes are in hatchlab's order."
+    frame = (f'    <CutSetting type="Cut">\n        <index Value="{LB_FRAME}"/>\n        <name Value="Page {W:g} x {H:g}"/>\n'
+             f'        <maxPower Value="0"/>\n        <maxPower2 Value="0"/>\n        <speed Value="100"/>\n'
+             f'        <priority Value="{len(cuts)}"/>\n        <doOutput Value="0"/>\n    </CutSetting>\n')
+    opt = [("ByLayer", 0), ("ByGroup", -1), ("ByPriority", -1), ("WhichDirection", 0), ("InnerToOuter", 0), ("ByDirection", 0),
+           ("ReduceTravel", 0), ("HideBacklash", 0), ("ReduceDirChanges", 0), ("ChooseCorners", 0), ("AllowReverse", 0),
+           ("RemoveOverlaps", 0), ("OptimalEntryPoint", 0), ("OverlapDist", 0.025)]
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<LightBurnProject AppVersion="1.7.03" FormatVersion="1" MaterialHeight="0" MirrorX="False" MirrorY="False">\n'
+            "    <UIPrefs>\n" + "".join(f'        <Optimize_{k} Value="{v}"/>\n' for k, v in opt) + "    </UIPrefs>\n"
+            + "".join(cuts) + frame
+            + '    <Shape Type="Group">\n        <XForm>1 0 0 1 0 0</XForm>\n        <Children>\n'
+            + f'            <Shape Type="Rect" CutIndex="{LB_FRAME}" W="{W:g}" H="{H:g}" Cr="0">\n'
+              f'                <XForm>1 0 0 1 {ox + W / 2:.3f} {oy + H / 2:.3f}</XForm>\n            </Shape>\n'
+            + "".join(shapes)
+            + "        </Children>\n    </Shape>\n"
+            + f'    <Notes ShowOnLoad="0" Notes="{esc(note)}"/>\n</LightBurnProject>\n')
+
+
+def write_lbrn(path, W, H, layers, origin=(0, 0), title=""):
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(lbrn_text(W, H, layers, origin, title))
+
+
 def write_png(path, W, H, layers, pen_mm, px_per_mm=6, ink=True):
     ss = 2
     k = px_per_mm * ss

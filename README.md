@@ -15,9 +15,12 @@ your images never leave your computer. It is the same UI and the same Python as 
 [Pyodide](https://pyodide.org) in a web worker (`ui/web.js`, `ui/web_worker.js`, `web_api.py`).
 
 - The first visit downloads about 30 MB (Python, numpy, scipy, pillow), then it starts from the browser's cache.
-- Export gives download buttons for the SVG, G-code, preview PNG and recipe.
+- Export gives download buttons for the LightBurn project, SVG, G-code, preview PNG and recipe.
+- **Send to LightBurn** opens the project in LightBurn through a small helper on your own computer:
+  `python3 kirigami_helper.py` from [duanntopology/kirigami](https://github.com/duanntopology/kirigami)
+  (it listens on 127.0.0.1:8112 only). Without it, download the LightBurn project and double-click it.
 - Uploaded images and 3MFs, and saved recipes, are kept in that browser only.
-- A web page cannot reach a plotter, a robot arm, Finder, LightBurn or Bambu Studio: for those, and for
+- A web page cannot reach a plotter, a robot arm, Finder or Bambu Studio: for those, and for
   the Bambu H2S print file, install it as below.
 - `python3 make_web.py` rewrites `ui/web_files.json`, the list of modules, example recipes, images and
   3MFs the page loads. Run it after adding or removing one of them.
@@ -105,6 +108,7 @@ Examples: `"angle": {"expr": "theta + 90"}` gives concentric circles, `"angle": 
 - **Continuous line** (`"continuous": true` per layer): the pen never lifts. Each stroke is joined to the nearest next one with a drawn connector. `"max_jump": 20` still lifts for gaps longer than 20 mm. Works for hatching and outlines, e.g. a one-line outline drawing.
 
 ## Into LightBurn
+- **LightBurn project:** `out/<name>_hatchlab.lbrn2` (the **Open in LightBurn** button). The drawing at its true size, every stroke one path in the order hatchlab planned them, the project's optimisation set to keep that order, and each layer's speed and power filled in. The page comes along as a rectangle on layer 29 with its output off, so the group measures the page size and can be dragged into place; its front-left corner starts at the paper X / Y (Canvas → Paper). LightBurn gives a layer one power, so a laser power ramp is only in the G-code. If you save the project from LightBurn, the next export writes `_v2` beside it instead of replacing it.
 - **SVG:** File → Import `out/<name>.svg`. Each layer has its own LightBurn colour (00 black, 01 blue, ...). Set each LightBurn layer to **Line** mode (not Fill), power > 0, speed ~2000 mm/min.
 - **G-code:** Laser panel → **Run GCode** with `out/<name>.gcode`. Absolute machine coordinates, with `gcode.origin_mm` as the drawing's bottom-left corner. After a proxy restart, 0,0 is wherever the head was.
 
