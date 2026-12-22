@@ -436,7 +436,7 @@ def dither_grid(fld, W, H, angle, row_h, col_w, method, off):
 
 def write_svg(path, W, H, layers, pen_mm, fit=None):
     with open(path, "w") as f:
-        f.write(svg_text(W, H, layers, pen_mm, fit))
+        f.write(svg_text(W, H, layers, pen_mm, fit, whole=True))
 
 
 def fitted(layers, arc_tol):
@@ -459,10 +459,19 @@ def pen_width(pen_mm, z):
     return pen_mm * max(0.15, 1.0 - max(0.0, float(z or 0)) / 3.0)
 
 
-def svg_text(W, H, layers, pen_mm, fit=None):
+def svg_text(W, H, layers, pen_mm, fit=None, whole=False):
+    """whole = the file another program opens: a laser line stays one path, in hatchlab's order, cut
+    only where the beam is off. Without it (the preview) laser lines are cut up by burn strength and
+    drawn as opacity, which arrives in LightBurn as thousands of fragments in a scattered order."""
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}mm" height="{H}mm" '
            f'viewBox="0 0 {W} {H}">']
     for L in layers:
+        if L.get("power") is not None and whole:
+            out.append(f'<g id="{L["name"]}" fill="none" stroke="{L["color"]}" stroke-width="{pen_mm}" '
+                       f'stroke-linecap="butt" stroke-linejoin="round">')
+            out += ['<path d="M' + " L".join(f"{x:.2f} {y:.2f}" for x, y in s) + '"/>' for s in _lb_runs(L)]
+            out.append("</g>")
+            continue
         if L.get("power") is not None:
             out += _svg_laser(L, pen_mm)
             continue
