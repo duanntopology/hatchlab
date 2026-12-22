@@ -113,7 +113,9 @@
     .stagewrap { padding: 8px; }
     .stats { padding: 5px 8px; gap: 8px; font-size: 11px; }
     .stats .l { display: none; }
-    #v3d { right: 6px; top: 44px; width: 60vw; height: 34vh; }
+    #v3d { right: 6px; top: 44px; width: 50vw; height: 25vh; min-width: 170px; min-height: 150px; }   /* opens by itself with a 3MF: leave half the drawing in view */
+    #v3d header { gap: 5px; padding: 4px 6px; }
+    #v3q { display: none; }   /* mesh quality: no room for it beside the close button */
   }
   #v3d.on { display: flex; }
   #v3d header { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: #faf9f7; border-bottom: 1px solid var(--line);
@@ -944,7 +946,7 @@ function build() {
   // --- tone source
   const t = S.tone;
   const tabs = h("div", {class: "tabs"}, ...["image", "expr", "noise", "implicit"].map(m =>
-    h("button", {class: t.mode === m ? "on" : "", onclick: () => { t.mode = m; build(); if (m !== "implicit" || t.model) renderSoon(10); V3.sync(true); }},
+    h("button", {class: t.mode === m ? "on" : "", onclick: () => { t.mode = m; if (m === "implicit" && t.model) V3.show(true); build(); if (m !== "implicit" || t.model) renderSoon(10); V3.sync(true); }},
       {image: "Image", expr: "Formula", noise: "Noise", implicit: "3MF"}[m])));
   const toneBody = [tabs];
   if (t.mode === "image") {
@@ -1534,7 +1536,7 @@ function setModel(t, path, info) {
   t.model = path; if (info) MODEL_INFO[path] = info;
   const inf = MODEL_INFO[path];
   if (inf) { const [a, b] = zRange(t); t.z = +((a + b) / 2).toFixed(2); }
-  build(); renderSoon(10); V3.sync(true);
+  V3.show(); build(); renderSoon(10); V3.sync(true);
 }
 function implicitRows(t) {
   const rows = [];
@@ -1711,6 +1713,7 @@ const V3 = (() => {
   }
   v.sync = function (force) {            // the model, axis or slice changed elsewhere
     const t = tone(); if (!v.open) return;
+    if (S && S.tone.mode !== "implicit") { v.open = false; el("v3d").classList.remove("on"); return; }   // not hidden by hand: it comes back with the 3MF
     if (!t) { el("v3name").textContent = "no 3MF chosen (Tone > 3MF)"; nIdx = 0; v.key = ""; if (init()) draw(); return; }
     el("v3name").textContent = fname(t.model);
     const [a, b] = zRange(t), zs = el("v3z");
@@ -1720,7 +1723,10 @@ const V3 = (() => {
     loadMesh(force);
   };
   v.setZ = function (z) { if (!v.open) return; el("v3z").value = z; el("v3zv").textContent = (+z).toFixed(2) + " mm"; draw(); };
-  v.toggle = function (on) { v.open = on === undefined ? !v.open : on; el("v3d").classList.toggle("on", v.open); if (v.open) v.sync(); };
+  v.toggle = function (on) { v.open = on === undefined ? !v.open : on; v.hidden = !v.open; el("v3d").classList.toggle("on", v.open); if (v.open) v.sync(); };
+  // A 3MF was opened: show the viewer without being asked. The caller's own sync() loads the mesh.
+  // back = only returning to a 3MF already chosen, where a viewer closed by hand stays closed.
+  v.show = function (back) { if (v.open || (back && v.hidden)) return; v.open = true; v.hidden = false; el("v3d").classList.add("on"); };
   window.addEventListener("load", () => {
     el("v3close").onclick = () => { v.toggle(false); build(); };
     el("v3cut").onchange = draw;

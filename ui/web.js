@@ -45,10 +45,13 @@ function keep(path, blob, store = true) {
 const stored = idbAll().then(rows => rows.forEach(([path, blob]) => keep(path, blob, false)));
 
 // ---------------------------------------------------------------- the worker
+let held = null;                         // what the status line said before a note went over it
 function note(text) {                    // start-up progress, in the status line and over the preview
   const st = statusEl();
-  if (st && text) { st.textContent = text; st.className = ""; }
-  if (st && !text && /^(starting|loading)/.test(st.textContent)) st.textContent = "rendering…";
+  if (st && text) { if (!held) held = {text: st.textContent, cls: st.className}; st.textContent = text; st.className = ""; }
+  // put back what was there: a finished render must not go back to "rendering…" because the 3D view then loaded something
+  if (st && !text && /^(starting|loading)/.test(st.textContent)) { st.textContent = (held && held.text) || "rendering…"; st.className = held ? held.cls : ""; }
+  if (!text) held = null;
   const stage = document.getElementById("stage");
   if (!stage) return;
   if (!text) { if (bootNote) bootNote.remove(); bootNote = null; return; }
