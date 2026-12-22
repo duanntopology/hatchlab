@@ -102,6 +102,19 @@
   #v3d { position: absolute; right: 22px; top: 58px; width: 400px; height: 380px; min-width: 240px; min-height: 220px;
     background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.16);
     display: none; flex-direction: column; overflow: hidden; resize: both; z-index: 6; }
+  /* phones and narrow windows: the preview on top, the settings underneath */
+  @media (max-width: 760px) {
+    .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: 46vh minmax(0, 1fr); }
+    main { grid-row: 1; height: 46vh; }
+    aside { grid-row: 2; border-right: 0; border-top: 1px solid var(--line); }
+    #split { display: none; }
+    .bar { padding: 6px 8px; gap: 6px; }
+    .bar label, .bar .coords { display: none; }
+    .stagewrap { padding: 8px; }
+    .stats { padding: 5px 8px; gap: 8px; font-size: 11px; }
+    .stats .l { display: none; }
+    #v3d { right: 6px; top: 44px; width: 60vw; height: 34vh; }
+  }
   #v3d.on { display: flex; }
   #v3d header { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: #faf9f7; border-bottom: 1px solid var(--line);
     font-weight: 600; cursor: move; user-select: none; }
