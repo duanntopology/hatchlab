@@ -12,12 +12,14 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
     font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-  .app { display: grid; grid-template-columns: var(--side, 380px) 7px 1fr; height: 100vh; }
+  /* --b2a-nav-h: the Bits to Atoms tools bar over the browser version (unset anywhere else) */
+  .app { display: grid; grid-template-columns: var(--side, 380px) 7px 1fr; height: calc(100vh - var(--b2a-nav-h, 0px)); }
+  body { padding-top: var(--b2a-nav-h, 0px); }
   #split { cursor: col-resize; background: var(--line); border-left: 1px solid #fff; border-right: 1px solid #d9d6cf; }
   #split:hover, #split.on { background: var(--accent); }
   aside { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; overflow-x: hidden; padding: 12px 14px 40px; }
   .row > *, .levels > *, .grid2 > * { min-width: 0; }
-  main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; height: 100vh; }
+  main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; height: calc(100vh - var(--b2a-nav-h, 0px)); }
   h1 { font-size: 16px; margin: 2px 0 10px; letter-spacing: .2px; }
   h1 span { color: var(--mute); font-weight: 400; font-size: 12px; margin-left: 6px; }
   section { border: 1px solid var(--line); border-radius: 8px; margin: 10px 0; }
@@ -227,6 +229,14 @@ const WEBP = (async () => {
 })();
 window.fetch = async (u, o) => (typeof u === "string" && u.startsWith("/api/") && await WEBP) ? WEB.api(u, o) : serverFetch(u, o);
 const fileURL = p => WEB ? WEB.fileURL(p) : "/api/file?p=" + encodeURIComponent(p);      // an image the page shows
+// Browser version only: the bar of Bits to Atoms tools along the top (/tools/nav.js, published next to hatchlab).
+// It also hands a file from one tool to the next. TOOLSP is its API, or null when the bar is not there.
+const TOOLSP = WEBP.then(w => !w ? null : new Promise(ok => {
+  const s = document.createElement("script");
+  s.src = "/tools/nav.js"; s.dataset.tool = "hatchlab";
+  s.onload = () => ok(window.B2ATools || null); s.onerror = () => ok(null);
+  document.head.append(s);
+}), () => null);
 
 // ------------------------------------------------------------------ schema
 const LB = ["#000000","#0000FF","#FF0000","#00E000","#D0D000","#FF8000","#00E0E0","#FF00FF","#B4B4B4","#0000A0"];
@@ -1564,6 +1574,9 @@ function implicitRows(t) {
       build(); V3.sync(); });
   }
   if (!inf) { rows.push(h("div", {class: "hint"}, MODEL_INFO[t.model] === null ? "This 3MF could not be read (see the status line)." : "reading…")); return rows; }
+  const others = WEB && window.B2ATools ? window.B2ATools.targets("3mf") : [];      // browser version: the same 3MF, in another Bits to Atoms tool
+  if (others.length) rows.push(h("div", {class: "row wide"}, h("label", {}, "Fold it from card"),
+    h("span", {}, ...others.map(o => h("button", {class: "small", style: "margin-right:4px", title: "open this 3MF in " + o.name, onclick: () => sendModel(t.model, o.id)}, o.name)))));
   const what = inf.shapes.map(sh => sh.kind === "levelset" ? `level set (function ${sh.function})` : sh.kind === "mesh" ? `mesh (${sh.triangles} triangles)` : sh.kind).join(", ") || "functions only";
   rows.push(h("div", {class: "hint"}, `${inf.size.map(v => +v.toFixed(1)).join(" × ")} mm · ${what}`));
   for (const w of inf.warnings) rows.push(h("div", {class: "hint", style: "color:#b33"}, "⚠ " + w));
@@ -2684,7 +2697,39 @@ edBar();
   SEL = S.layers.length ? S.layers[0].uid : null;
   build();
   renderSoon(10);
+  takeHandoff();
 })();
+// A file another Bits to Atoms tool handed over: a 3MF opens as the tone model, a picture becomes the tone
+// image on a page of the size it was made for (meta.W x meta.H mm).
+async function takeHandoff() {
+  const T = await TOOLSP, item = T && await T.receive();
+  if (!item) { if (T && S.tone.mode === "implicit") build(); return; }      // the 3MF panel links to the other tools
+  const st = document.getElementById("status"), f = new File([item.data], item.name || "file", {type: item.type || ""});
+  try {
+    if (item.kind === "3mf") {
+      st.textContent = "reading 3MF…";
+      const j = await (await fetch("/api/upload3mf", {method: "POST", headers: {"X-Filename": encodeURIComponent(f.name)}, body: f})).json();
+      if (j.error) return showErr(j.error);
+      S.tone.mode = "implicit"; S.tone.z = null;
+      setModel(S.tone, j.path, j.info);
+    } else if (item.kind === "image") {
+      st.textContent = "uploading…";
+      const p = await uploadFile(f), m = item.meta || {};
+      if (!p) return;
+      if (m.W > 0 && m.H > 0) { S.W = +m.W; S.H = +m.H; }
+      if (m.title) S.name = String(m.title).replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60) || S.name;
+      Object.assign(S.tone, {mode: "image", image: p, fit: "cover", place: null});
+      build(); renderSoon(10);
+    }
+  } catch (e) { showErr("Could not open the file from the other tool: " + e.message); }
+}
+// the 3MF that is open here, handed to another tool (the kirigami makers fold it from card)
+async function sendModel(path, id) {
+  try {
+    const T = await TOOLSP, blob = await WEB.modelBlob(path);
+    await T.send(id, {kind: "3mf", name: fname(path), type: "model/3mf", data: blob});
+  } catch (e) { showErr("Could not hand the 3MF over: " + e.message); }
+}
 fetch("/api/fdm_progress").then(r => r.json()).then(p => { if (p.busy) fdmWatch(); }).catch(() => {});
 
 // ------------------------------------------------------------------ pen plotter (Atomstack + pen_proxy)

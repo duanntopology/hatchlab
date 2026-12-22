@@ -171,6 +171,16 @@ export function fileURL(p) {
   return new URL("../" + (full.startsWith(ROOT + "/") ? full.slice(ROOT.length + 1) : "recipes/" + p.split("/").pop()), import.meta.url).href;
 }
 
+// the bytes of a 3MF the page names: one the user opened, or an example in models/
+export async function modelBlob(p) {
+  const full = p.startsWith("/") ? p : `${ROOT}/models/${p}`;
+  const u = USER.get(full);
+  if (u) return u.blob;
+  const r = await fetch(new URL("../" + full.slice(ROOT.length + 1), import.meta.url));
+  if (!r.ok) throw new Error("could not read " + p.split("/").pop());
+  return r.blob();
+}
+
 // save a file the worker wrote (an export) to the user's computer
 export async function download(path) {
   const r = await send("GET", "/web/file?p=" + encodeURIComponent(path), {}, null);
