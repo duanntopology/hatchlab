@@ -27,6 +27,8 @@ Laser output (instead of the pen):
   per layer: "power": "tone" (default: the layer's own adjusted tone) or any field / number,
              "p_min": 0, "p_max": 30 (percent of s_max), "p_off": 0.03 (laser off below this),
              "p_step": 0.5 (mm; how finely the power follows the field), "passes": 1
+             "jump_power": 100 (with "continuous": percent of the line's power that the
+             connecting jumps between lines get; 0 = the beam is off across them)
   The power ramps along every line; the G-code carries it (the SVG holds the lines only).
 Pen height per layer: "pen_z": 0 (mm from the proxy's calibrated pen down; + = higher, the
   lifter holds the pen up: lighter or a hover; - = lower). Written as Z on the travel line
@@ -198,6 +200,7 @@ def run(recipe, base_dir, out_dir, log=print, cache=True):
             mj = float(L.get("max_jump", 0) or 0)
             groups = [{"lines": [l for g in groups for l in g["lines"]], "join_ok": None,
                        "join_dist": mj if mj > 0 else 1e9}]
+        joins = [] if L.get("continuous") else None        # the gaps a continuous line draws across
         for g in groups:
             base = [smooth(np.asarray(l, dtype=float), sm) for l in g["lines"]]
             base = compose.clip(base, obj_mask)          # once, in the motif's own frame
@@ -228,14 +231,14 @@ def run(recipe, base_dir, out_dir, log=print, cache=True):
                     ok = (lambda p, q, t, ok=ok: along(p, q, obj_pt) and (ok is None or ok(p, q, t)))
                 batches = [(allines, ok)]
             for lines, ok in batches:
-                s = optimise(lines, jd, ok, start=cur)
+                s = optimise(lines, jd, ok, start=cur, joins=joins)
                 if s:
                     cur = tuple(s[-1][-1])
                 strokes += s
         laser = recipe.get("machine") == "laser"
         if laser and L.get("edits"):                 # laser: cut before power is laid on (the edits are in the key)
             strokes = edits.apply(strokes, L["edits"])
-        power, feed, passes = None, None, 1
+        power, feed, passes, jump = None, None, 1, None
         lspeed = L.get("speed", speed)
         if laser:
             def field_of(spec):
@@ -263,7 +266,11 @@ def run(recipe, base_dir, out_dir, log=print, cache=True):
                 ffun = lambda P, sf=sf, fd=fd, fl=fl: fl + (fd - fl) * np.clip(sf.at_many(P[:, 0], P[:, 1]), 0, 1)
                 if sf.const is None:
                     res = max(res, sf.g.res)
-            strokes, power, feed = laser_power(strokes, pfun, step, res, ffun)
+            jp = float(L.get("jump_power", 100)) / 100 if L.get("continuous") else 1.0
+            jm = jump_mask(strokes, joins) if joins and jp < 1 else None
+            if jm is not None:
+                jump = []
+            strokes, power, feed = laser_power(strokes, pfun, step, res, ffun, jumps=jm, jump_scale=max(0.0, jp), out_j=jump)
             passes = max(1, int(L.get("passes", 1)))
         st = stats(strokes, draw_mm_min=lspeed if isinstance(lspeed, (int, float)) else speed,
                    travel_mm_min=travel, lift_s=0.0 if laser else 1.3)
@@ -284,7 +291,8 @@ def run(recipe, base_dir, out_dir, log=print, cache=True):
         name = L.get("name", f"{k}_{L['style']}")
         colour = _layer_colour(L, k)
         layers.append({"name": name, "color": colour, "strokes": strokes, "stats": st,
-                       "speed": lspeed, "power": power, "feed": feed, "passes": passes,
+                       "speed": lspeed, "power": power, "feed": feed, "passes": passes, "jump": jump,
+                       "jump_scale": (jp if laser and jump is not None else None),
                        "pen_z": float(L.get("pen_z", 0) or 0), "pen": _pen(L), "li": k})
         if key:
             if len(_LAYER_CACHE) > 48:
@@ -298,33 +306,72 @@ def run(recipe, base_dir, out_dir, log=print, cache=True):
     return grid, F, layers
 
 
-def laser_power(strokes, pfun, step, res=0.0, ffun=None, q=1000, fq=10):
+def jump_mask(strokes, joins, eps=1e-6):
+    """per stroke, which of its segments are jumps: the straight connections a continuous line
+    draws from the end of one line to the start of the next (`joins`, from optimise). Found by
+    position, so it still holds after the strokes were cut by hand edits."""
+    J = np.array([[a[0], a[1], b[0], b[1]] for a, b in joins], dtype=float).reshape(-1, 4)
+    key = lambda P: np.round(P[:, 0] * 1e4).astype(np.int64) * 100000007 + np.round(P[:, 1] * 1e4).astype(np.int64)
+    ends = {}
+    for n, k in enumerate(np.concatenate([key(J[:, :2]), key(J[:, 2:])])):
+        ends.setdefault(int(k), []).append(n % len(J))
+    known = np.fromiter(ends.keys(), dtype=np.int64, count=len(ends))
+
+    def on(P, j):                                   # P lies on join j
+        a, d = J[j, :2], J[j, 2:] - J[j, :2]
+        u = float(np.clip(np.dot(P - a, d) / max(np.dot(d, d), 1e-18), 0, 1))
+        return math.hypot(*(P - (a + u * d))) <= eps
+
+    out = []
+    for s in strokes:
+        s = np.asarray(s, dtype=float)
+        m = np.zeros(max(0, len(s) - 1), dtype=bool)
+        if len(s) >= 2 and len(J):
+            k = key(s)
+            hit = np.isin(k, known)
+            for i in np.nonzero(hit[:-1] | hit[1:])[0]:
+                if math.hypot(*(s[i + 1] - s[i])) <= 1e-9:
+                    continue
+                for j in set(ends.get(int(k[i]), []) + ends.get(int(k[i + 1]), [])):
+                    if on(s[i], j) and on(s[i + 1], j):
+                        m[i] = True
+                        break
+        out.append(m)
+    return out
+
+
+def laser_power(strokes, pfun, step, res=0.0, ffun=None, q=1000, fq=10, jumps=None, jump_scale=1.0, out_j=None):
     """split every stroke into pieces <= step mm; each piece gets a power (pfun, 0..1 of
     s_max, at its middle) and, with ffun, a feed (mm/min, rounded to fq). Neighbouring pieces
     that agree are merged again; where they change, the boundary is moved onto the field's own
     edge by bisection, so a hard edge burns as a hard edge wherever the pieces happen to fall.
     Slivers narrower than `res` (the field's cell, where its edge is blurred) are dropped.
     Returns (strokes, powers, feeds): powers[i][j] belongs to strokes[i][j] -> strokes[i][j+1];
-    feeds is None without ffun."""
+    feeds is None without ffun.
+    jumps[i][j] marks segment j of stroke i as a jump: its power is multiplied by jump_scale.
+    out_j, a list, receives the same marks for the strokes returned."""
     out_s, out_p, out_f = [], [], []
     step = max(0.02, step)
 
-    def lv(P):
-        pq = np.round(np.clip(pfun(P), 0, 1) * q).astype(int)
+    def lv(P, m=None):
+        v = np.clip(pfun(P), 0, 1)
+        pq = np.round((v if m is None else v * m) * q).astype(int)
         f = np.round(ffun(P) / fq).astype(int) * fq if ffun else np.zeros(len(P), int)
         return pq, f
 
-    for s in strokes:
+    for n, s in enumerate(strokes):
         s = np.asarray(s, dtype=float)
         if len(s) < 2:
             continue
         seg = np.diff(s, axis=0)
         ln = np.hypot(seg[:, 0], seg[:, 1])
+        jm = np.asarray(jumps[n], dtype=bool) if jumps is not None else None        # per segment
+        mul = None if jm is None or not jm.any() else np.where(jm, jump_scale, 1.0)
         k = np.maximum(1, np.ceil(ln / step).astype(int))
         idx = np.repeat(np.arange(len(seg)), k)
         j = np.arange(k.sum()) - np.repeat(np.cumsum(k) - k, k)
         kk = k[idx].astype(float)
-        pq, fv = lv(s[idx] + seg[idx] * ((j + 0.5) / kk)[:, None])
+        pq, fv = lv(s[idx] + seg[idx] * ((j + 0.5) / kk)[:, None], None if mul is None else mul[idx])
         fs = max(1, int(fv.max())) if ffun else 1
         te = (j + 1) / kk                                   # end of each piece along its segment
         change = np.append((pq[1:] != pq[:-1]) | (fv[1:] != fv[:-1]), True)
@@ -336,7 +383,7 @@ def laser_power(strokes, pfun, step, res=0.0, ffun=None, q=1000, fq=10):
             S0, D = s[idx[ref]], seg[idx[ref]]
             for _ in range(12):                             # ~step / 4000
                 m = (a + b) / 2
-                pm, fm = lv(S0 + D * m[:, None])
+                pm, fm = lv(S0 + D * m[:, None], None if mul is None else mul[idx[ref]])
                 db = np.abs(pm - pb) / q + np.abs(fm - fb) / fs
                 da = np.abs(pm - pa) / q + np.abs(fm - fa) / fs
                 nb = db < da
@@ -352,6 +399,8 @@ def laser_power(strokes, pfun, step, res=0.0, ffun=None, q=1000, fq=10):
         out_s.append(np.vstack([s[:1], pts[~tiny]]))
         out_p.append(kp[~tiny] / q)
         out_f.append(kf[~tiny].astype(float))
+        if out_j is not None:
+            out_j.append(jm[ki][~tiny] if jm is not None else np.zeros(int((~tiny).sum()), dtype=bool))
     return out_s, out_p, (out_f if ffun else None)
 
 
@@ -553,27 +602,30 @@ def bounds(layers):
 LB_FRAME = 29            # LightBurn layer the page frame goes on: its output is off, so it is never drawn or burnt
 
 
-def _lb_runs(L):
+def _lb_runs(L, jumps=False):
     """the layer's strokes as LightBurn takes them, in hatchlab's order: a pen stroke whole,
-    a laser stroke cut only where the beam is off"""
+    a laser stroke cut only where the beam is off. With jumps, a laser stroke is also cut
+    where a low-power jump starts and ends, and each run comes as (points, is a jump)."""
     pw = L.get("power")
+    jm = L.get("jump") if jumps else None
     for i, s in enumerate(L["strokes"]):
         s = np.asarray(s, dtype=float)
         if len(s) < 2:
             continue
         if pw is None:
-            yield s
+            yield (s, False) if jumps else s
             continue
         on = np.asarray(pw[i]) > 0
+        jmp = np.asarray(jm[i], dtype=bool) if jm is not None else np.zeros(len(on), dtype=bool)
         j, n = 0, len(on)
         while j < n:
             if not on[j]:
                 j += 1
                 continue
             k = j
-            while k + 1 < n and on[k + 1]:
+            while k + 1 < n and on[k + 1] and jmp[k + 1] == jmp[j]:
                 k += 1
-            yield s[j:k + 2]
+            yield (s[j:k + 2], bool(jmp[j])) if jumps else s[j:k + 2]
             j = k + 1
 
 
@@ -588,10 +640,12 @@ def lbrn_text(W, H, layers, origin=(0, 0), title=""):
 
     One LightBurn layer per colour, with the layer's speed. A pen layer gets the power that
     pen_proxy reads as its pen height (and its changer pen); a laser layer gets its strongest
-    power: LightBurn gives a layer one power, so a power ramp is only in the G-code."""
+    power: LightBurn gives a layer one power, so a power ramp is only in the G-code. The
+    low-power jumps of a continuous laser line go on a layer of their own ("<name> jumps")
+    with their power, so LightBurn burns them fainter too."""
     ox, oy = float(origin[0]), float(origin[1])
     esc = lambda s: str(s).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
-    slots, cuts, shapes, used = {}, [], [], set()
+    slots, cuts, shapes, used, jumps_note = {}, [], [], set(), False
     for L in layers:
         if not any(len(s) >= 2 for s in L["strokes"]):
             continue
@@ -618,8 +672,26 @@ def lbrn_text(W, H, layers, origin=(0, 0), title=""):
                         f'        <speed Value="{speed:.4g}"/>\n'
                         + (f'        <numPasses Value="{passes}"/>\n' if passes > 1 else "")
                         + f'        <priority Value="{len(cuts)}"/>\n    </CutSetting>\n')
-        slot = slots[col]
-        for s in _lb_runs(L):
+        runs = list(_lb_runs(L, jumps=True))
+        if any(j for _, j in runs) and (col, "jumps") not in slots:        # the jumps: same speed, their own power
+            want = next(i for i in range(LB_FRAME) if i not in used)
+            used.add(want)
+            slots[(col, "jumps")] = want
+            jumps_note = True
+            # LightBurn burns the whole line layer at one power, so the jumps get their share of that
+            jpow = 100.0 * max((float(np.max(p)) for p in L["power"] if len(p)), default=1.0) * float(L.get("jump_scale") or 0.1)
+            try:
+                jspeed = float(L.get("speed")) / 60.0
+            except (TypeError, ValueError):
+                jspeed = 2000 / 60.0
+            jpass = max(1, int(L.get("passes", 1) or 1))
+            cuts.append(f'    <CutSetting type="Cut">\n        <index Value="{want}"/>\n        <name Value="{esc(L["name"])} jumps"/>\n'
+                        f'        <minPower Value="{jpow:.4g}"/>\n        <maxPower Value="{jpow:.4g}"/>\n        <maxPower2 Value="20"/>\n'
+                        f'        <speed Value="{jspeed:.4g}"/>\n'
+                        + (f'        <numPasses Value="{jpass}"/>\n' if jpass > 1 else "")
+                        + f'        <priority Value="{len(cuts)}"/>\n    </CutSetting>\n')
+        for s, is_jump in runs:
+            slot = slots[(col, "jumps")] if is_jump else slots[col]
             verts = "".join(f"V{ox + x:.3f} {oy + H - y:.3f}c0x1c1x1" for x, y in s)
             prims = "".join(f"L{i} {i + 1}" for i in range(len(s) - 1))
             shapes.append(f'            <Shape Type="Path" CutIndex="{slot}">\n                <XForm>1 0 0 1 0 0</XForm>\n'
@@ -627,7 +699,8 @@ def lbrn_text(W, H, layers, origin=(0, 0), title=""):
     b = bounds(layers)
     drawn = f"drawing {b[2] - b[0]:.1f} x {b[3] - b[1]:.1f} mm, " if b else ""
     note = f"hatchlab{' ' + title if title else ''}: page {W:g} x {H:g} mm, {drawn}page front-left corner at X{ox:g} Y{oy:g}. " \
-           f"The page frame is on layer {LB_FRAME:02d} with its output off. Strokes are in hatchlab's order."
+           f"The page frame is on layer {LB_FRAME:02d} with its output off. Strokes are in hatchlab's order." \
+           + (" The jumps of the continuous line are on their own layer at their lower power." if jumps_note else "")
     frame = (f'    <CutSetting type="Cut">\n        <index Value="{LB_FRAME}"/>\n        <name Value="Page {W:g} x {H:g}"/>\n'
              f'        <maxPower Value="0"/>\n        <maxPower2 Value="0"/>\n        <speed Value="100"/>\n'
              f'        <priority Value="{len(cuts)}"/>\n        <doOutput Value="0"/>\n    </CutSetting>\n')

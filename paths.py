@@ -89,9 +89,10 @@ def turnaround(p, q, tangent, max_gap, ok=None, max_cos=0.6):
     return along(p, q, ok)
 
 
-def optimise(lines, join_dist, join_ok=None, start=(0.0, 0.0)):
+def optimise(lines, join_dist, join_ok=None, start=(0.0, 0.0), joins=None):
     """returns strokes (each an (N,2) array drawn with the pen down).
-    join_dist: upper bound for any join (mm); join_ok(p, q, tangent) -> bool decides"""
+    join_dist: upper bound for any join (mm); join_ok(p, q, tangent) -> bool decides.
+    joins: a list that receives every gap drawn across, as (from, to) points"""
     lines = [l for l in lines if len(l) >= 2]
     if not lines:
         return []
@@ -154,6 +155,8 @@ def optimise(lines, join_dist, join_ok=None, start=(0.0, 0.0)):
                 tl = math.hypot(tx, ty) or 1.0
                 tan = (tx / tl, ty / tl)
         if stroke is not None and gap <= join_dist and (join_ok is None or join_ok(cur, seg[0], tan)):
+            if joins is not None and gap > 1e-9:
+                joins.append((np.array(cur, dtype=float), np.array(seg[0], dtype=float)))
             stroke.append(seg)                      # pen stays down across the gap
         else:
             if stroke is not None:

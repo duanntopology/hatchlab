@@ -265,6 +265,7 @@ const P = {
   min_len:    {label: "Min length (mm)", min: 0, max: 30, step: 0.5, def: 0, nofx: true},
   simplify:   {label: "Simplify (mm)", min: 0, max: 0.5, step: 0.01, def: 0.03, nofx: true},
   max_jump:   {label: "Max jump (mm)", min: 0, max: 100, step: 1, def: 0, nofx: true},
+  jump_power: {label: "Jump power (%)", min: 0, max: 100, step: 1, def: 100, nofx: true},
   w_min:      {label: "Thinnest line (mm)", min: 0, max: 1.5, step: 0.05, def: 0, nofx: true},
   w_max:      {label: "Thickest line (mm)", min: 0.2, max: 4, step: 0.05, def: 1.1, nofx: true},
   cross_above: {label: "Cross-lines above", min: 0, max: 1, step: 0.01, def: 0.6, nofx: true},
@@ -422,7 +423,7 @@ function newLayer(style, i) {
   const L = {style, name: style, enabled: true, color: LB[i % LB.length], vals: {}, fx: {}, tone: "", join: true,
              levels: JSON.parse(JSON.stringify(DEF_LEVELS)), mode: "contour", cutoffOn: false, extra: {},
              continuous: false, power: "", dither: "none", varySpeed: false, speedFrom: ""};
-  L.vals.max_jump = 0; L.vals.pen_z = 0; L.pen = 0;
+  L.vals.max_jump = 0; L.vals.jump_power = 100; L.vals.pen_z = 0; L.pen = 0;
   for (const k of [...STYLES[style].params, "speed", ...CLEAN, "detail", "strength"]) L.vals[k] = P[k].def;
   Object.assign(L.vals, CLEAN_DEF[style] || {});
   for (const k of TONEADJ) L.vals[k] = P[k].def;
@@ -569,7 +570,10 @@ function toRecipe() {
     if (!L.join) o.join = false;
     if (L.tInvert) o.t_invert = true;
     if (L.maskInvert && L.masks && L.masks.length) o.mask_invert = true;
-    if (L.continuous) { o.continuous = true; if (+L.vals.max_jump > 0) o.max_jump = +L.vals.max_jump; }
+    if (L.continuous) {
+      o.continuous = true; if (+L.vals.max_jump > 0) o.max_jump = +L.vals.max_jump;
+      if (S.machine === "laser" && +L.vals.jump_power < 100) o.jump_power = +L.vals.jump_power;
+    }
     if (L.edits && L.edits.length) o.edits = L.edits;
     if (S.machine !== "laser" && +L.vals.pen_z) o.pen_z = +L.vals.pen_z;
     if (S.machine !== "laser" && L.pen) o.pen = L.pen;
@@ -644,9 +648,10 @@ function fromRecipe(r) {
   s.layers = (r.layers || []).map((o, i) => {
     const L = newLayer(o.style, i);
     L.continuous = !!o.continuous; L.tInvert = !!o.t_invert; L.maskInvert = !!o.mask_invert; if (o.max_jump) L.vals.max_jump = o.max_jump;
+    if (typeof o.jump_power === "number") L.vals.jump_power = o.jump_power;
     if (typeof o.pen_z === "number") L.vals.pen_z = o.pen_z;
     L.pen = [1, 2, 3].includes(+o.pen) ? +o.pen : 0;
-    const known = new Set(["edits", "pen_z", "pen", "t_invert", "mask_invert", "source", "mask", "array", "height", "shade", "n_levels", "h_blur", "bold_every", "phase_jitter", "seed", "shape", "turn", "amp", "freq", "pitch", "cx", "cy", "sep_min", "sep_max", "length", "count", "overlap", "gap", "motif", "by", "lines_max", "lines", "tile_min", "render", "r_min", "r_max", "loop", "hop", "lift_light", "dash_len", "jitter", "mode", "angle", "light", "dark", "render", "sep", "follow", "angle", "flow_blur", "cross_above", "cross_angle", "continuous", "max_jump", "style", "name", "color", "enabled", "tone", "join", "levels", "mode", "power", "dither", "dot", "vary_speed", "speed_from", "f_dark", "f_light", ...LASER, ...STYLES[o.style].params.map(k => P[k].key || k), "speed", "cutoff", ...CLEAN, ...TONEADJ, "detail", "strength"]);
+    const known = new Set(["edits", "pen_z", "pen", "t_invert", "mask_invert", "source", "mask", "array", "height", "shade", "n_levels", "h_blur", "bold_every", "phase_jitter", "seed", "shape", "turn", "amp", "freq", "pitch", "cx", "cy", "sep_min", "sep_max", "length", "count", "overlap", "gap", "motif", "by", "lines_max", "lines", "tile_min", "render", "r_min", "r_max", "loop", "hop", "lift_light", "dash_len", "jitter", "mode", "angle", "light", "dark", "render", "sep", "follow", "angle", "flow_blur", "cross_above", "cross_angle", "continuous", "max_jump", "jump_power", "style", "name", "color", "enabled", "tone", "join", "levels", "mode", "power", "dither", "dot", "vary_speed", "speed_from", "f_dark", "f_light", ...LASER, ...STYLES[o.style].params.map(k => P[k].key || k), "speed", "cutoff", ...CLEAN, ...TONEADJ, "detail", "strength"]);
     L.name = o.name || o.style; L.color = o.color || LB[i % LB.length]; L.enabled = o.enabled !== false;
     L.join = o.join !== false;
     L.edits = Array.isArray(o.edits) ? o.edits : [];
@@ -1555,6 +1560,11 @@ function layerSection(L, i) {
   if (L.continuous) {
     body.push(paramRow(L, "max_jump"),
       h("div", {class: "hint"}, "0 = never lift. Otherwise gaps longer than this still lift the pen."));
+    if (S.machine === "laser") {
+      if (L.vals.jump_power == null) L.vals.jump_power = 100;
+      body.push(paramRow(L, "jump_power"),
+        h("div", {class: "hint"}, "How strongly the laser burns the jumps between lines, as a share of the line's own power: 100 = same as the lines, 10 = a tenth, 0 = beam off."));
+    }
   }
 
   const sec = section(h("span", {style: "display:flex;gap:6px;align-items:center"}, en, h("span", {class: "swatch", style: `background:${L.color}`}), nm), body,
