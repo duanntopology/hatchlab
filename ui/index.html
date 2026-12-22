@@ -780,10 +780,13 @@ const LB_HELPER = "http://127.0.0.1:" + (/^\d{2,5}$/.test(new URLSearchParams(lo
 async function sendLightBurn(path, out) {
   const say = (m, bad) => { out.textContent = m; out.style.color = bad ? "#b33" : ""; };
   say("looking for the helper on this computer…");
+  // Chrome asks once, near the address bar, before a web page may talk to a program on the same computer
+  const ask = setTimeout(() => say("Waiting for the browser: if it asks to let this page connect to apps or devices on this computer, choose Allow."), 2500);
   let st = null;
   try { st = await (await serverFetch(LB_HELPER + "/api/status", {cache: "no-store"})).json(); } catch {}
+  clearTimeout(ask);
   if (!st || !st.ok) return say("No helper answered on this computer. A web page cannot start LightBurn by itself: run python3 kirigami_helper.py (github.com/duanntopology/kirigami) and send again" +
-    (window.top !== window ? ", or open hatchlab full screen and send from there" : "") + ". Without it, download the LightBurn project and double-click it.", true);
+    (window.top !== window ? ", or open hatchlab full screen and send from there" : "") + ". If the browser asked to let this page reach this computer and was told no, allow it in the site settings. Without the helper, download the LightBurn project and double-click it.", true);
   if (!(st.apps || []).some(a => a.id === "lightburn")) return say("LightBurn was not found on this computer.", true);
   if (!confirm("Open in LightBurn? It replaces LightBurn's current project (LightBurn asks first when that has unsaved changes). Not while a job is running.")) return say("");
   say("sending…");
