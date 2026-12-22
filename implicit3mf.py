@@ -1032,7 +1032,7 @@ def _fill_even_odd(seg, nx, ny):
     y0, y1 = np.where(sw, y1, y0), np.where(sw, y0, y1)
     r0 = np.maximum(np.ceil(y0 - 0.5).astype(np.int64), 0)           # pixel centres at integers + 0.5
     r1 = np.minimum(np.ceil(y1 - 0.5).astype(np.int64), ny)          # rows r0 .. r1-1
-    n = np.maximum(r1 - r0, 0)
+    n = np.maximum(r1 - r0, 0).astype(np.intp)                       # np.repeat takes counts in the platform's own size (32-bit in a browser)
     if n.sum() == 0:
         return np.zeros((ny, nx), dtype=bool)
     si = np.repeat(np.arange(len(seg)), n)

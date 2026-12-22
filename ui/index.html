@@ -193,6 +193,26 @@
 </div>
 
 <script>
+// ------------------------------------------------------------------ with or without the server
+// ui_server.py serves this page and answers its /api calls. Served as plain files (GitHub Pages or any
+// static host) there is no server: web.js then runs the same Python in the browser and answers the same
+// calls. WEB is that module, or null when the server is there. ?web=1 forces the browser version.
+let WEB = null;
+const serverFetch = window.fetch.bind(window);
+const WEBP = (async () => {
+  // the server serves the page at "/"; anywhere else (…/hatchlab/ui/) it is plain files, and no need to ask
+  if (new URLSearchParams(location.search).get("web") !== "1" && /^\/(index\.html)?$/.test(location.pathname)) {
+    try { const r = await serverFetch("/api/recipes", {cache: "no-store"}); if (r.ok && Array.isArray(await r.json())) return null; } catch {}
+  }
+  document.body.classList.add("web");
+  const paper = document.getElementById("optPaper");       // the paper on the plotter bed means nothing without the plotter
+  paper.checked = false; paper.parentElement.style.display = "none";
+  WEB = await import("./web.js");
+  return WEB;
+})();
+window.fetch = async (u, o) => (typeof u === "string" && u.startsWith("/api/") && await WEBP) ? WEB.api(u, o) : serverFetch(u, o);
+const fileURL = p => WEB ? WEB.fileURL(p) : "/api/file?p=" + encodeURIComponent(p);      // an image the page shows
+
 // ------------------------------------------------------------------ schema
 const LB = ["#000000","#0000FF","#FF0000","#00E000","#D0D000","#FF8000","#00E0E0","#FF00FF","#B4B4B4","#0000A0"];
 const P = {
@@ -289,6 +309,7 @@ const FDM_PRINTERS = {
   kobra_max: {label: "Anycubic Kobra Max (SD card .gcode)", bed: "400 × 400", set: {first_h: 0.28, temp: 200, bed_temp: 60, retract: 6}},
   h2s: {label: "Bambu Lab H2S (.gcode.3mf for Bambu Studio)", bed: "340 × 320", set: {first_h: 0.2, temp: 220, bed_temp: 55, retract: 0.8}},
 };
+WEBP.then(w => { if (w) delete FDM_PRINTERS.h2s; }, () => {});    // the Bambu file needs Bambu Studio on the same computer
 // a printer export can run for many minutes: its progress and Cancel button survive panel rebuilds and page reloads
 let FDM_BUSY = false, FDM_MINE = false, FDM_TIMER = null;
 function fdmShow(busy) { FDM_BUSY = busy; const b = document.getElementById("fdmCancel"); if (b) b.style.display = busy ? "" : "none"; }
@@ -868,6 +889,8 @@ function group(title, key, rows, defOpen = false, note = "") {
 function build() {
   side.innerHTML = "";
   side.append(h("h1", {}, "hatchlab", h("span", {}, "pen-plotter shading")));
+  if (WEB) side.append(h("div", {class: "hint", style: "margin:-4px 0 8px"}, "Runs in your browser: your images stay on this computer. ",
+    h("a", {href: "https://github.com/duanntopology/hatchlab", target: "_blank", rel: "noopener"}, "Source, and the version that drives a plotter"), "."));
 
   // --- file
   const recSel = h("button", {onclick: openRecipes, title: "Browse the saved recipes: sort by name or date, search, folders"}, "open recipe…");
@@ -881,7 +904,7 @@ function build() {
       const r = await fetch("/api/recipe/" + file, {method: "POST", body: JSON.stringify(toRecipe())});
       const j = await r.json();
       if (!r.ok || !j.saved) throw new Error(j.error || r.status);
-      st.textContent = `recipe saved: recipes/${j.saved}.json`;
+      st.textContent = WEB ? `recipe saved in this browser: ${j.saved} (it is listed under open recipe…)` : `recipe saved: recipes/${j.saved}.json`;
     } catch (e) { st.textContent = `recipe NOT saved: ${e.message || e}`; }
   }}, "save recipe");
   const newB = h("button", {class: "small", onclick: () => { S = freshState(); SEL = S.layers[0].uid; build(); renderSoon(10); V3.sync(true); }}, "new");
@@ -902,7 +925,7 @@ function build() {
     h("div", {class: "row wide"}, h("label", {}, "Size W × H (mm)"), h("div", {class: "grid2"}, wIn, hIn)),
     numRow(S.machine === "laser" ? "Line width / beam (mm)" : "Pen width (mm)", () => S.pen, v => S.pen = v, S.machine === "laser" ? 0.03 : 0.1, 1.5, 0.01),
     h("div", {class: "row wide"}, h("label", {}, "Field quality"), qual),
-    ...paperRows(),
+    ...(WEB ? [] : paperRows()),
   ]));
 
   // --- tone source
@@ -997,6 +1020,9 @@ function build() {
     if (j.error) return showErr(j.error);
     document.getElementById("status").textContent = "exported";
     exOut.innerHTML = "";
+    if (WEB) return exOut.append(h("div", {class: "hint"}, "Made in your browser. Download:"),
+      h("div", {style: "display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"}, ...[["SVG", j.svg], ["G-code", j.gcode], ["Preview PNG", j.png], ["Recipe", j.recipe]].map(([t, f]) =>
+        h("button", {class: "small", title: f.split("/").pop(), onclick: () => WEB.download(f).catch(e => showErr(String(e)))}, t))));
     exOut.append(h("div", {}, j.svg), h("div", {}, j.gcode),
       h("div", {style: "display:flex;gap:6px;margin-top:6px"},
         h("button", {class: "small", onclick: () => fetch("/api/reveal", {method: "POST", body: JSON.stringify({path: j.svg})})}, "Show in Finder"),
@@ -1039,9 +1065,9 @@ function build() {
   }}, "Send to robot arm");
   const arcCb = h("input", {type: "checkbox", checked: S.arcs});
   arcCb.onchange = () => { S.arcs = arcCb.checked; build(); renderSoon(10); };
-  const mach = h("select", {}, h("option", {value: "pen", selected: S.machine === "pen"}, "Pen plotter (via pen_proxy)"),
+  const mach = h("select", {}, h("option", {value: "pen", selected: S.machine === "pen"}, WEB ? "Pen plotter (SVG + G-code)" : "Pen plotter (via pen_proxy)"),
                                h("option", {value: "laser", selected: S.machine === "laser"}, "Laser (power ramps, fires the laser)"),
-                               h("option", {value: "fdm", selected: S.machine === "fdm"}, "FDM printer (Kobra Max or Bambu H2S)"));
+                               h("option", {value: "fdm", selected: S.machine === "fdm"}, WEB ? "FDM printer (Anycubic Kobra Max G-code)" : "FDM printer (Kobra Max or Bambu H2S)"));
   mach.onchange = () => {
     S.machine = mach.value;
     if (S.machine === "laser" && +S.pen >= 0.3) S.pen = 0.1;
@@ -1105,7 +1131,9 @@ function build() {
         h("div", {}, `${j.layers} layers · ${j.height_mm} mm tall · ${j.filament_m} m filament (~${j.grams_pla} g PLA) · ~${j.print_min} min`),
         h("div", {}, `${j.printer} · on the bed: X ${j.bed_x[0]}–${j.bed_x[1]}, Y ${j.bed_y[0]}–${j.bed_y[1]} mm`),
         j.plate ? h("div", {}, `${j.filament} · nozzle ${j.nozzle_c} °C · bed ${j.bed_c} °C · ${j.plate}`) : null,
-        h("div", {style: "margin-top:6px"}, h("button", {class: "small", onclick: () => fetch("/api/reveal", {method: "POST", body: JSON.stringify({path: j.gcode})})}, "Show in Finder"))].filter(Boolean));
+        h("div", {style: "margin-top:6px"}, WEB
+          ? h("button", {class: "small", onclick: () => WEB.download(j.gcode).catch(e => showErr(String(e)))}, "Download G-code")
+          : h("button", {class: "small", onclick: () => fetch("/api/reveal", {method: "POST", body: JSON.stringify({path: j.gcode})})}, "Show in Finder"))].filter(Boolean));
     }}, bam ? "Export Bambu print file" : "Export printer G-code");
     side.append(sectionK("export", "Export", [
       h("div", {class: "row wide"}, h("label", {}, "Output"), mach),
@@ -1138,7 +1166,7 @@ function build() {
     S.arcs ? numRow("Arc tolerance (mm)", () => S.arcTol, v => S.arcTol = v, 0.005, 0.2, 0.005) : null,
     S.machine === "laser" ? null : h("div", {class: "hint"}, "SVG: import in LightBurn, set each layer to Line mode. G-code: Laser panel → Run GCode (draws from machine 0,0)."),
     exB, exOut,
-    S.machine === "laser" ? null : h("div", {style: "margin-top:10px"}, armPick, armB, armOut)]));
+    S.machine === "laser" || WEB ? null : h("div", {style: "margin-top:10px"}, armPick, armB, armOut)]));
   document.getElementById("title").textContent = S.name;
 }
 
@@ -1730,7 +1758,7 @@ function ensureAspect(L, reset) {
       centreSrc(L);
     }
   };
-  im.src = "/api/file?p=" + encodeURIComponent(s.image);
+  im.src = fileURL(s.image);
 }
 function imageSelect(cur, set) {
   const sel = h("select", {}, h("option", {value: ""}, fname(cur)));
@@ -1913,7 +1941,7 @@ async function openRecipes() {
     h("div", {class: "top"}, h("b", {}, "Open recipe"), q, h("button", {class: "small", onclick: () => dlg.close()}, "close")),
     chips, list,
     h("div", {class: "foot"}, count, fileIn,
-      h("button", {class: "small", title: "Open the recipes folder in Finder: rename, delete, or make folders there; a folder shows up here as a tab",
+      WEB ? null : h("button", {class: "small", title: "Open the recipes folder in Finder: rename, delete, or make folders there; a folder shows up here as a tab",
         onclick: () => fetch("/api/reveal", {method: "POST", body: "{}"})}, "show folder in Finder"),
       h("button", {class: "small", title: "Pick any recipe .json with the normal file dialog", onclick: () => fileIn.click()}, "open a file…"))));
   dlg.addEventListener("close", () => dlg.remove());
@@ -1962,7 +1990,7 @@ function addFobj(type, at = null, image = null) {
       o.x = +(cx - o.w / 2).toFixed(1); o.y = +(cy - o.h / 2).toFixed(1);
       build(); drawOverlay(); renderSoon(10);
     };
-    im.src = "/api/file?p=" + encodeURIComponent(o.image);
+    im.src = fileURL(o.image);
   }
   isOpen("sec.fields") || setOpen("sec.fields", true);
   build(); drawOverlay(); renderSoon(10);
@@ -1983,7 +2011,7 @@ function tonePlaceInit() {                                // the tone image as a
     p.x = +((W - p.w) / 2).toFixed(2); p.y = +((H - p.h) / 2).toFixed(2); p.rot = 0;
     build(); drawOverlay(); renderSoon(10);
   };
-  im.src = "/api/file?p=" + encodeURIComponent(t.image || DEFAULT_IMG);
+  im.src = fileURL(t.image || DEFAULT_IMG);
 }
 function toneSvg(o, k) {
   const cx = +o.x + o.w / 2, cy = +o.y + o.h / 2, x1 = +o.x + +o.w, y1 = +o.y + +o.h, q = 7 * k;
@@ -1998,7 +2026,7 @@ function fobjSvg(o, i, k) {
   const cx = +o.x + o.w / 2, cy = +o.y + o.h / 2, x1 = +o.x + +o.w, y1 = +o.y + +o.h;
   let g = "";
   if (o.type === "image" && o.image)
-    g += `<image href="/api/file?p=${encodeURIComponent(o.image)}" x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" preserveAspectRatio="none" opacity=".3" style="pointer-events:none"/>`;
+    g += `<image href="${esc(fileURL(o.image))}" x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" preserveAspectRatio="none" opacity=".3" style="pointer-events:none"/>`;
   g += o.type === "spot"
     ? `<ellipse cx="${cx}" cy="${cy}" rx="${o.w / 2}" ry="${o.h / 2}" class="fo" data-kind="f" data-id="${i}"/><circle cx="${cx}" cy="${cy}" r="${2 * k}" class="fom"/>`
     : `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" class="fo" data-kind="f" data-id="${i}"/>`;
@@ -2643,10 +2671,10 @@ fetch("/api/fdm_progress").then(r => r.json()).then(p => { if (p.busy) fdmWatch(
 // ------------------------------------------------------------------ pen plotter (Atomstack + pen_proxy)
 // Streams the export through pen_proxy's control port: no LightBurn. STOP = feed hold + pen up at once.
 (function plotPanel() {
-  const P = h("div", {id: "plotp", class: localStorage.plotMin === "1" ? "min" : ""});
+  const P = h("div", {id: "plotp", class: (() => { try { return localStorage.plotMin === "1"; } catch { return false; } })() ? "min" : "", style: "display:none"});   // shown once the server is known to be there
   const dot = h("span", {class: "dot"}), head = h("b", {}, "Pen plotter"), stTxt = h("span", {class: "mini"}, "…");
   const ph = h("div", {class: "ph", title: "click to fold / unfold (STOP stays below)"}, dot, head, stTxt);
-  ph.onclick = () => { P.classList.toggle("min"); localStorage.plotMin = P.classList.contains("min") ? "1" : "0"; };
+  ph.onclick = () => { P.classList.toggle("min"); try { localStorage.plotMin = P.classList.contains("min") ? "1" : "0"; } catch {} };
   const send = async cmd => {
     try {
       const j = await (await fetch("/api/plot/cmd", {method: "POST", body: JSON.stringify({cmd})})).json();
@@ -2764,8 +2792,10 @@ fetch("/api/fdm_progress").then(r => r.json()).then(p => { if (p.busy) fdmWatch(
       progT.textContent = `${j.name}: ${j.state} · ${j.sent}/${j.total} lines · ${fmt(j.elapsed)}` + (eta != null ? ` · ~${fmt(eta)} left` : "");
     } else { prog.firstChild.style.width = "0"; progT.textContent = on && st.lightburn ? "LightBurn is connected too - keep it idle while hatchlab plots" : ""; }
   }
-  poll();
-  setInterval(poll, 700);
+  WEBP.then(w => {                         // a web page cannot reach the plotter: no panel in the browser version
+    if (w) return P.remove();
+    P.style.display = ""; poll(); setInterval(poll, 700);
+  }, () => {});
 })();
 </script>
 </body>

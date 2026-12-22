@@ -12,6 +12,13 @@
 !/ui/
 /ui/*
 !/ui/index.html
+!/ui/web.js
+!/ui/web_worker.js
+!/ui/web_files.json
+
+# GitHub Pages: the browser version (index.html opens ui/, .nojekyll serves the files as they are)
+!/index.html
+!/.nojekyll
 
 !/docs/
 

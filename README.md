@@ -9,6 +9,19 @@ G-code and stats: pen lifts, metres of ink and estimated minutes.
 
 ![hatchlab sampler](docs/sampler.png)
 
+## Try it in your browser
+**https://duanntopology.github.io/hatchlab/** runs the whole tool in the page: nothing to install, and
+your images never leave your computer. It is the same UI and the same Python as below, run by
+[Pyodide](https://pyodide.org) in a web worker (`ui/web.js`, `ui/web_worker.js`, `web_api.py`).
+
+- The first visit downloads about 30 MB (Python, numpy, scipy, pillow), then it starts from the browser's cache.
+- Export gives download buttons for the SVG, G-code, preview PNG and recipe.
+- Uploaded images and 3MFs, and saved recipes, are kept in that browser only.
+- A web page cannot reach a plotter, a robot arm, Finder, LightBurn or Bambu Studio: for those, and for
+  the Bambu H2S print file, install it as below.
+- `python3 make_web.py` rewrites `ui/web_files.json`, the list of modules, example recipes, images and
+  3MFs the page loads. Run it after adding or removing one of them.
+
 ## Install
 Python 3.11 or newer.
 
