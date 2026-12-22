@@ -412,10 +412,12 @@ function freshState() {
     arcs: false, arcTol: 0.02,
     machine: "pen", laser: {s_max: 1000, mode: "M4", air: false}, start: "machine", anchor: "c", fdm: {...FDM_DEF},
     tone: {mode: "image", image: null, fit: "cover", place: null, gamma: 1, contrast: 1, brightness: 0, blur: 0, invert: false,
+           dmode: "", drange: 20, dthresh: 0.5,   // dmode set: the tone is the distance from the picture's outline
            expr: "clip(0.15 + 0.75*smoothstep(48, 5, r), 0, 1)", noise: 25, octaves: 3, seed: 1,
            model: DEFAULT_3MF, axis: "z", z: null, imode: "solid", range: 5, scale: DEFAULT_3MF_SCALE, rot: 0, cx: null, cy: null, normalize: false, iinvert: false},
     fields: [],   // [{name, spec}] extra named fields
-    fobjs: [],    // field objects placed on the canvas: [{name, type: image|spot|ramp, x, y, w, h, rot, gain, invert, image, lock, aspect}]
+    fobjs: [],    // field objects placed on the canvas: [{name, type: image|spot|ramp|rect|ellipse|polygon, x, y, w, h, rot, gain, invert, image, lock, aspect,
+                  //   dmode, range, thresh (distance from the outline: always for rect / ellipse / polygon, optional for image), points (polygon)}]
     layers: [newLayer("crosshatch", 0)],
   };
 }
@@ -481,6 +483,11 @@ function toRecipe() {
     if (tone.fit === "place" && tone.place) {            // placed by hand: an exact rectangle, white outside it
       toneSpec.fit = "contain";
       toneSpec.place = {x: +tone.place.x, y: +tone.place.y, w: +tone.place.w, h: +tone.place.h, rot: +tone.place.rot || 0};
+    }
+    if (tone.dmode) {                                      // the distance from the picture's outline, not the picture
+      const pic = toneSpec, thr = +tone.dthresh || 0.5;
+      toneSpec = {dist: pic, threshold: thr, mode: tone.dmode, range: +tone.drange || 20};
+      sdfSpec = {dist: pic, threshold: thr, mode: "raw"};  // the same distance in mm, negative inside: for expressions
     }
   } else if (tone.mode === "implicit") {
     if (!tone.model) throw new Error("pick a 3MF file in Tone > 3MF");
@@ -625,8 +632,10 @@ function fromRecipe(r) {
   if (r.machine === "fdm") { s.machine = "fdm"; Object.assign(s.fdm, (FDM_PRINTERS[(r.fdm || {}).printer] || {}).set || {}); for (const k in FDM_DEF) if (r.fdm && r.fdm[k] !== undefined) s.fdm[k] = r.fdm[k]; }
   s.fields = [];
   s.fobjs = (r.field_objects || []).map(o => ({...o}));
-  for (const [k, v] of Object.entries(r.fields || {})) {
+  for (let [k, v] of Object.entries(r.fields || {})) {
     if (s.fobjs.some(o => o.name === k)) continue;         // rebuilt from the object
+    const dv = k === "tone" && v && typeof v === "object" && v.dist && typeof v.dist === "object" && v.dist.image ? v : null;   // distance from a picture
+    if (dv) { Object.assign(s.tone, {dmode: dv.mode || "glow", drange: dv.range ?? 20, dthresh: dv.threshold ?? 0.5}); v = dv.dist; }
     if (k === "tone" && v && typeof v === "object" && v.image) {
       Object.assign(s.tone, {mode: "image", image: v.image, fit: v.fit || "cover", gamma: v.gamma ?? 1,
         contrast: v.contrast ?? 1, brightness: v.brightness ?? 0, blur: v.blur ?? 0, invert: !!v.invert});
@@ -640,8 +649,8 @@ function fromRecipe(r) {
       Object.assign(s.tone, {mode: "noise", noise: v.noise, octaves: v.octaves ?? 3, seed: v.seed ?? 1});
     } else if (k === "tone") {
       Object.assign(s.tone, {mode: "expr", expr: typeof v === "object" && v.expr ? v.expr : specText(v)});
-    } else if (k === "sdf" && v && typeof v === "object" && v.implicit) {
-      // rebuilt from the 3MF tone on save
+    } else if (k === "sdf" && v && typeof v === "object" && (v.implicit || v.dist)) {
+      // rebuilt from the 3MF or distance tone on save
     } else s.fields.push({name: k, spec: specText(v)});
   }
   if (!(r.fields || {}).tone) { s.tone.mode = "expr"; s.tone.expr = "0"; }
@@ -1017,6 +1026,13 @@ function build() {
     }
     const inv = h("input", {type: "checkbox", checked: t.invert});
     inv.onchange = () => { t.invert = inv.checked; renderSoon(10); };
+    const dm = h("select", {}, ...[["", "The picture itself"], ...DMODES].map(([v, tx]) => h("option", {value: v, selected: v === (t.dmode || "")}, tx)));
+    dm.onchange = () => { t.dmode = dm.value; build(); renderSoon(10); };
+    const distRows = [h("div", {class: "row wide"}, h("label", {title: "shade by the picture, or by the distance from the outline of what is in it"}, "Tone from"), dm)];
+    if (t.dmode) distRows.push(
+      numRow("Fade over (mm)", () => t.drange, v => t.drange = v, 1, 100, 0.5),
+      numRow("Dark above", () => t.dthresh, v => t.dthresh = v, 0.05, 0.95, 0.01),
+      h("div", {class: "hint"}, "The object is the part of the picture darker than Dark above (Invert swaps it). The tone is now the distance from its outline: with the Spacing style the lines sit closest at the object and open up over the fade distance. The same distance in mm is the field sdf (negative inside), for formulas."));
     toneBody.push(
       h("div", {class: "grid2"}, imgSel, h("button", {onclick: () => file.click()}, "Upload image…")), file,
       h("div", {class: "row wide"}, h("label", {}, "Fit"), fit), ...placeRows,
@@ -1024,7 +1040,7 @@ function build() {
       numRow("Contrast", () => t.contrast, v => t.contrast = v, 0.3, 3, 0.05),
       numRow("Brightness", () => t.brightness, v => t.brightness = v, -0.5, 0.5, 0.01),
       numRow("Blur (mm)", () => t.blur, v => t.blur = v, 0, 5, 0.1),
-      h("div", {class: "row wide"}, h("label", {}, "Invert"), h("span", {}, inv)));
+      h("div", {class: "row wide"}, h("label", {}, "Invert"), h("span", {}, inv)), ...distRows);
   } else if (t.mode === "implicit") {
     toneBody.push(...implicitRows(t));
   } else if (t.mode === "expr") {
@@ -2032,13 +2048,26 @@ async function openRecipes() {
 // ------------------------------------------------------------------ canvas overlay
 let SEL = null, DRAW = null, DRAG = null, PAN = null;
 // ------------------------------------------------------------------ field objects: things on the canvas that ARE fields
+const DMODES = [["glow", "Fades away outside it"], ["halo", "Object dark, fading away outside"], ["wall", "Fades inward from its outline"],
+  ["depth", "Darker the deeper inside"], ["edge", "Fades both ways from its outline"], ["solid", "Solid (inside = dark)"]];   // how a distance becomes a 0..1 field
+const FSHAPES = ["rect", "ellipse", "polygon"];           // field objects whose field is the distance from their outline
 function fobjSpec(o) {
+  const gain = o.gain == null ? 1 : +o.gain;
+  if (FSHAPES.includes(o.type)) {
+    const sh = o.type === "polygon" ? {type: "polygon", points: (o.points || []).map(p => [+p[0], +p[1]])}
+                                    : {type: o.type, x: +o.x, y: +o.y, w: +o.w, h: +o.h, rot: +o.rot || 0};
+    const sp = {dist: {shapes: [sh]}, mode: o.dmode || "glow", range: +o.range || 20};
+    if (o.invert) sp.invert = true;
+    if (gain !== 1) sp.gain = gain;
+    return sp;
+  }
   const cx = +(+o.x + o.w / 2).toFixed(3), cy = +(+o.y + o.h / 2).toFixed(3), a = (+o.rot || 0) * Math.PI / 180;
-  const c = +Math.cos(a).toFixed(5), sn = +Math.sin(a).toFixed(5), gain = o.gain == null ? 1 : +o.gain;
+  const c = +Math.cos(a).toFixed(5), sn = +Math.sin(a).toFixed(5);
   if (o.type === "image") {
     const sp = {image: o.image || DEFAULT_IMG, place: {x: +o.x, y: +o.y, w: +o.w, h: +o.h, rot: +o.rot || 0}};
     if (o.invert) sp.invert = true;
     if (gain !== 1) sp.contrast = gain;
+    if (o.dmode) return {dist: sp, threshold: +o.thresh || 0.5, mode: o.dmode, range: +o.range || 20};   // distance from the outline of its dark part
     return sp;
   }
   const lx = `((x - ${cx})*${c} + (y - ${cy})*${sn})`, ly = `((y - ${cy})*${c} - (x - ${cx})*${sn})`;
@@ -2049,7 +2078,7 @@ function fobjSpec(o) {
   return {expr: e};
 }
 function fobjName(type) {
-  const base = {image: "img", spot: "spot", ramp: "ramp"}[type];
+  const base = {image: "img", spot: "spot", ramp: "ramp", rect: "box", ellipse: "oval", polygon: "shape"}[type];
   const used = new Set([...(S.fobjs || []).map(o => o.name), ...S.fields.map(f => f.name), "tone", "sdf"]);
   let n = 1; while (used.has(base + n)) n++;
   return base + n;
@@ -2074,6 +2103,13 @@ function addFobj(type, at = null, image = null) {
   }
   isOpen("sec.fields") || setOpen("sec.fields", true);
   build(); drawOverlay(); renderSoon(10);
+  return o;
+}
+function addShapeFobj(shape) {                            // a box / ellipse / polygon drawn on the preview: its field is the distance from its outline
+  const o = Object.assign({name: fobjName(shape.type), rot: 0, gain: 1, invert: false, dmode: "glow", range: 20}, shape);
+  for (const k of ["x", "y", "w", "h"]) if (o[k] != null) o[k] = +(+o[k]).toFixed(2);
+  S.fobjs.push(o);
+  isOpen("sec.fields") || setOpen("sec.fields", true);
   return o;
 }
 function rotHandle(o, k, kind, id) {                      // inside the object's rotated group: a knob above its top edge
@@ -2103,12 +2139,19 @@ function toneSvg(o, k) {
   return `<g transform="rotate(${+o.rot || 0} ${cx} ${cy})">${g}${rotHandle(o, k, "t", 0)}</g>`;
 }
 function fobjSvg(o, i, k) {
+  if (o.type === "polygon") {                              // no box: the outline, a knob on every corner
+    const P = o.points || [], x0 = Math.min(...P.map(p => p[0])), y0 = Math.min(...P.map(p => p[1]));
+    let s = `<polygon points="${P.map(p => p.join(",")).join(" ")}" class="fo" data-kind="f" data-id="${i}"/>` +
+            `<text transform="translate(${x0 + 3 * k} ${y0 - 4 * k}) scale(${k})" class="fol">${esc(o.name)}</text>`;
+    P.forEach((p, v) => s += `<circle cx="${p[0]}" cy="${p[1]}" r="${3.5 * k}" class="hd fh" data-kind="g" data-id="${i}" data-v="${v}"/>`);
+    return s;
+  }
   const cx = +o.x + o.w / 2, cy = +o.y + o.h / 2, x1 = +o.x + +o.w, y1 = +o.y + +o.h;
   let g = "";
   if (o.type === "image" && o.image)
     g += `<image href="${esc(fileURL(o.image))}" x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" preserveAspectRatio="none" opacity=".3" style="pointer-events:none"/>`;
-  g += o.type === "spot"
-    ? `<ellipse cx="${cx}" cy="${cy}" rx="${o.w / 2}" ry="${o.h / 2}" class="fo" data-kind="f" data-id="${i}"/><circle cx="${cx}" cy="${cy}" r="${2 * k}" class="fom"/>`
+  g += o.type === "spot" || o.type === "ellipse"
+    ? `<ellipse cx="${cx}" cy="${cy}" rx="${o.w / 2}" ry="${o.h / 2}" class="fo" data-kind="f" data-id="${i}"/>` + (o.type === "spot" ? `<circle cx="${cx}" cy="${cy}" r="${2 * k}" class="fom"/>` : "")
     : `<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" class="fo" data-kind="f" data-id="${i}"/>`;
   if (o.type === "ramp") {                                 // arrow from 0 to 1
     const a = 5 * k, xa = o.invert ? +o.x + a : x1 - a, xb = o.invert ? x1 - a : +o.x + a, d = o.invert ? 1 : -1;
@@ -2131,14 +2174,31 @@ function fobjRows() {
     const toTone = () => { S.tone.mode = "expr"; S.tone.expr = o.name; build(); renderSoon(10); };
     const toLayer = () => { const L = selLayer(); if (!L) return; L.tone = o.name; build(); renderSoon(10); };
     const extra = [h("span", {class: "toggle"}, inv, "invert")];
+    const isShape = FSHAPES.includes(o.type), drow = [];
+    if (isShape || o.type === "image") {                   // what the field is: the picture, or a distance from the outline
+      if (o.range == null) o.range = 20;
+      if (o.thresh == null) o.thresh = 0.5;
+      if (isShape && !o.dmode) o.dmode = "glow";
+      const dsel = h("select", {}, ...[...(isShape ? [] : [["", "The picture itself"]]), ...DMODES, ["raw", "Distance in mm (for formulas)"]]
+        .map(([v, tx]) => h("option", {value: v, selected: v === (o.dmode || "")}, tx)));
+      dsel.onchange = () => { o.dmode = dsel.value; build(); renderSoon(10); };
+      const bx = [];
+      if (o.dmode && o.dmode !== "raw" && o.dmode !== "solid") bx.push(numBox(o, "range", "Fade mm", 0.5));
+      if (o.dmode && o.type === "image") bx.push(numBox(o, "thresh", "Dark above", 0.05));
+      drow.push(h("div", {class: "row wide"}, h("label", {title: "1 at the outline falling to 0 over the fade distance; in mm it is the plain distance, negative inside"}, "Field is"), dsel));
+      if (bx.length) drow.push(boxRow(...bx));
+    }
     if (o.type === "image") {
       const lock = h("input", {type: "checkbox", checked: !!o.lock}); lock.onchange = () => { o.lock = lock.checked; if (o.lock) keep("w"); drawOverlay(); renderSoon(10); };
       extra.push(h("span", {class: "toggle"}, lock, "lock aspect"));
     }
     rows.push(h("div", {class: "row", style: "grid-template-columns:80px 1fr 22px;margin-top:6px"}, n,
-        h("span", {style: "color:var(--mute);font-size:12px"}, {image: "image: " + fname(o.image), spot: "spot: 1 at the centre, 0 at the edge", ramp: "ramp: 0 → 1 along the arrow"}[o.type]),
+        h("span", {style: "color:var(--mute);font-size:12px"}, {image: "image: " + fname(o.image), spot: "spot: 1 at the centre, 0 at the edge", ramp: "ramp: 0 → 1 along the arrow",
+          rect: "box: distance from its outline", ellipse: "ellipse: distance from its outline", polygon: "drawn shape: distance from its outline"}[o.type]),
         h("button", {class: "icon", title: "remove", onclick: () => { S.fobjs.splice(i, 1); build(); drawOverlay(); renderSoon(10); }}, "×")),
-      boxRow(numBox(o, "x", "X mm"), numBox(o, "y", "Y mm"), numBox(o, "w", "W mm", 0.5, keep), numBox(o, "h", "H mm", 0.5, keep), numBox(o, "rot", "Rot °", 1), numBox(o, "gain", o.type === "image" ? "Contrast" : "Strength", 0.05)),
+      o.type === "polygon" ? boxRow(numBox(o, "gain", "Strength", 0.05))
+        : boxRow(numBox(o, "x", "X mm"), numBox(o, "y", "Y mm"), numBox(o, "w", "W mm", 0.5, keep), numBox(o, "h", "H mm", 0.5, keep), numBox(o, "rot", "Rot °", 1), numBox(o, "gain", o.type === "image" ? "Contrast" : "Strength", 0.05)),
+      ...drow,
       h("div", {style: "display:flex;gap:10px;margin:4px 0;flex-wrap:wrap;align-items:center"}, ...extra,
         h("button", {class: "small", title: "make this the tone every layer shades from", onclick: toTone}, "→ tone"),
         h("button", {class: "small", title: "make this the selected layer's own tone", onclick: toLayer}, "→ selected layer")));
@@ -2149,6 +2209,9 @@ function fobjRows() {
     h("button", {class: "small", onclick: () => addFobj("spot")}, "+ spot"),
     h("button", {class: "small", onclick: () => addFobj("ramp")}, "+ ramp"),
     h("button", {class: "small", onclick: () => file.click()}, "+ image…")), file);
+  const db = (label, type) => h("button", {class: "small" + (DRAW && DRAW.fobj && DRAW.type === type ? " on" : ""), onclick: () => startDraw(null, type, null, true)}, label);
+  rows.push(h("div", {class: "hint", style: "margin-top:8px"}, "Distance from a shape: draw it on the preview (polygon: click points, double-click to finish). Its field is 1 at the outline and fades to 0 over the fade distance; an image can do the same from the outline of its dark part."),
+    h("div", {class: "mtools"}, db("▭ draw", "rect"), db("◯ draw", "ellipse"), db("⬠ draw", "polygon")));
   return rows;
 }
 function selLayer() { return S ? S.layers.find(l => l.uid === SEL) || null : null; }
@@ -2308,8 +2371,9 @@ function drawOverlay() {
   g += edSvg(k);
   ov.innerHTML = g;
 }
-function startDraw(L, type, idx = null) {
-  SEL = L.uid; DRAW = {L, type, idx, pts: [], cur: null};
+function startDraw(L, type, idx = null, fobj = false) {   // fobj: the shape becomes a distance field object, not a layer mask
+  if (L) SEL = L.uid;
+  DRAW = {L, type, idx, fobj, pts: [], cur: null};
   document.getElementById("status").textContent = type === "polygon"
     ? "drawing polygon: click points on the preview, double-click (or click the first point) to finish, Esc cancels"
     : `drawing ${type}: drag on the preview, Esc cancels`;
@@ -2317,10 +2381,11 @@ function startDraw(L, type, idx = null) {
   build(); drawOverlay();
 }
 function finishDraw(shape) {
-  const L = DRAW.L, idx = DRAW.idx;
+  const L = DRAW.L, idx = DRAW.idx, fo = DRAW.fobj;
   DRAW = null;
-  if (shape) { if (idx != null && L.masks[idx]) Object.assign(L.masks[idx], shape); else L.masks.push(Object.assign(defaultMask(shape.type), shape)); }
-  document.getElementById("status").textContent = shape ? "shape added" : "drawing cancelled";
+  if (shape && fo) addShapeFobj(shape);
+  else if (shape) { if (idx != null && L.masks[idx]) Object.assign(L.masks[idx], shape); else L.masks.push(Object.assign(defaultMask(shape.type), shape)); }
+  document.getElementById("status").textContent = !shape ? "drawing cancelled" : fo ? "distance shape added: use its name in any ƒ setting, or send it to the tone" : "shape added";
   build(); drawOverlay(); if (shape) renderSoon(10);
 }
 (() => {
@@ -2340,6 +2405,7 @@ function finishDraw(shape) {
     if (!DRAG) return;
     const L = DRAG.L, d = [p[0] - DRAG.p0[0], p[1] - DRAG.p0[1]], o = DRAG.o;
     if (DRAG.kind === "c") { L.arr.cx = snapV(o.cx + d[0]); L.arr.cy = snapV(o.cy + d[1]); }
+    else if (DRAG.kind === "g") { const m = S.fobjs[DRAG.id]; m.points[DRAG.v] = [snapV(o.points[DRAG.v][0] + d[0]), snapV(o.points[DRAG.v][1] + d[1])]; }
     else if (DRAG.kind === "v") { const m = L.masks[DRAG.id]; m.points[DRAG.v] = [snapV(o.points[DRAG.v][0] + d[0]), snapV(o.points[DRAG.v][1] + d[1])]; }
     else {
       const t = DRAG.kind === "t" ? S.tone.place : DRAG.kind === "f" ? S.fobjs[DRAG.id] : DRAG.kind === "s" ? L.src : L.masks[DRAG.id];
@@ -2384,7 +2450,7 @@ function finishDraw(shape) {
     if (EDIT.on && !SPACE && e.button !== 1) { e.preventDefault(); ov.setPointerCapture(e.pointerId); return edDown(p, e); }
     const el = e.target.closest("[data-kind]");
     const L = selLayer();
-    if (SPACE || e.button === 1 || !el || (!L && !"ft".includes(el.dataset.kind))) {           // pan
+    if (SPACE || e.button === 1 || !el || (!L && !"ftg".includes(el.dataset.kind))) {           // pan
       const wrap = document.getElementById("stagewrap");
       e.preventDefault(); ov.setPointerCapture(e.pointerId);
       PAN = {x: e.clientX, y: e.clientY, sl: wrap.scrollLeft, st: wrap.scrollTop};
@@ -2393,7 +2459,7 @@ function finishDraw(shape) {
     }
     e.preventDefault(); ov.setPointerCapture(e.pointerId);
     const kind = el.dataset.kind, id = +el.dataset.id;
-    const t = kind === "t" ? S.tone.place : kind === "f" ? S.fobjs[id] : kind === "s" ? L.src : kind === "c" ? L.arr : L.masks[id];
+    const t = kind === "t" ? S.tone.place : kind === "f" || kind === "g" ? S.fobjs[id] : kind === "s" ? L.src : kind === "c" ? L.arr : L.masks[id];
     DRAG = {L, kind, id, r: el.dataset.r != null, v: el.dataset.v != null ? +el.dataset.v : null, h: el.dataset.h != null ? +el.dataset.h : null,
             p0: p, o: JSON.parse(JSON.stringify(t)), masks0: JSON.parse(JSON.stringify(L ? L.masks : []))};
   });

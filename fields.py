@@ -17,6 +17,7 @@ Specs (anything a recipe parameter can be):
   {"flow": "tone", "blur": 2, "mode": "contour"}   orientation from a field's edges
                                       (contour = along edges, gradient = across)
   {"implicit": "part.3mf", "z": 12}   a slice through a 3MF implicit model; see implicit_field
+  {"dist": <field or shapes>, "range": 20}   distance from an object's outline; see dist_field
 """
 import math
 
@@ -288,6 +289,63 @@ def implicit_field(grid, spec, base_dir="."):
     return Scalar(grid, implicit3mf.tone_from(v, spec, grid.res))
 
 
+def dist_tone(v, mode, rng, res):
+    """darkness 0..1 from a signed distance in mm (negative inside the object)"""
+    rng = max(1e-6, float(rng))
+    res = max(1e-6, float(res))
+    if mode == "raw":                                      # signed mm, for expressions
+        return v
+    if mode == "glow":                                     # dark at the outline, fading away outside
+        return np.where(v > 0, np.clip(1 - v / rng, 0, 1), 0.0)
+    if mode == "halo":                                     # the object dark, fading away outside
+        return np.clip(1 - v / rng, 0, 1)
+    if mode == "wall":                                     # dark at the outline, fading inwards
+        return np.where(v <= 0, np.clip(1 + v / rng, 0, 1), 0.0)
+    if mode == "depth":                                    # darker the deeper inside
+        return np.clip(-v / rng, 0, 1)
+    if mode == "edge":                                     # dark at the outline, fading both ways
+        return np.clip(1 - np.abs(v) / rng, 0, 1)
+    if mode == "solid":
+        return np.clip(0.5 - v / res, 0, 1)
+    if mode == "shell":                                    # a band either side of the outline
+        return np.clip((rng - np.abs(v)) / res + 0.5, 0, 1)
+    raise ValueError(f"unknown distance mode {mode!r}")
+
+
+def dist_field(grid, spec, F):
+    """distance from an object's outline, in mm, as a field: shade by it, or space lines by it.
+    keys: dist: what the object is. Either any scalar field spec (an image, an expression, a field
+                name): the object is where that field is above `threshold` (default 0.5); or
+                {"shapes": [...]}: shapes as a layer mask takes them (rect / ellipse / polygon,
+                each "include" or "exclude").
+          mode: "glow" (1 at the outline, fading to 0 outside; default) | "halo" (the object itself 1
+                too) | "wall" (fading inwards) | "depth" (darker deeper in) | "edge" (fading both
+                ways) | "solid" | "shell" (a band) | "raw" (signed mm, negative inside: for expressions)
+          range (mm the fade takes, default 20), invert (1 - value), gain (multiplies it)"""
+    src = spec["dist"]
+    if isinstance(src, dict) and "shapes" in src:
+        import compose
+        ins = compose.build_mask(src["shapes"], F)
+        inside = ins(grid.x, grid.y) if ins else np.zeros((grid.ny, grid.nx), dtype=bool)
+    else:
+        inside = F.scalar(src).raster() > float(spec.get("threshold", 0.5))
+    far = 4.0 * math.hypot(grid.W, grid.H)                 # no object at all: far away everywhere
+    if not inside.any():
+        v = np.full(inside.shape, far)
+    elif inside.all():
+        v = np.full(inside.shape, -far)
+    else:                                                  # cell centres sit half a cell from the outline
+        v = (np.where(inside, 0.0, ndimage.distance_transform_edt(~inside) - 0.5)
+             - np.where(inside, ndimage.distance_transform_edt(inside) - 0.5, 0.0)) * grid.res
+    mode = spec.get("mode", "glow")
+    t = dist_tone(v, mode, spec.get("range", 20.0), grid.res)
+    if mode != "raw":
+        if spec.get("invert"):
+            t = 1.0 - t
+        t = t * float(spec.get("gain", 1.0))
+    return Scalar(grid, t)
+
+
 EXPR_NS = {k: getattr(np, k) for k in (
     "sin", "cos", "tan", "arctan2", "exp", "log", "sqrt", "abs", "clip", "minimum",
     "maximum", "where", "floor", "ceil", "mod", "radians", "degrees", "hypot", "tanh")}
@@ -334,6 +392,8 @@ class FieldSet:
             return expr_field(g, {"expr": spec}, self.scalars)   # bare string = expression
         if "implicit" in spec:
             return implicit_field(g, spec, self.base_dir)
+        if "dist" in spec:
+            return dist_field(g, spec, self)
         if "image" in spec:
             return image_field(g, spec, self.base_dir)
         if "noise" in spec:

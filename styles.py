@@ -195,6 +195,20 @@ def crosshatch(F, L):
     return groups
 
 
+def _sep_lim(F, v):
+    """a spacing limit (mm): a plain number stays a number, a field becomes its raster, kept above 0.05 mm"""
+    if isinstance(v, (int, float)):
+        return max(0.05, float(v))
+    return np.maximum(F.scalar(v).raster(), 0.05)
+
+
+def _sep_num(F, v):
+    """a spacing limit where one number is needed: a field counts as its average"""
+    if isinstance(v, (int, float)):
+        return float(v)
+    return max(0.05, float(np.mean(F.scalar(v).raster())))
+
+
 def spacing(F, L, default_angle=0):
     tone = F.scalar(L.get("tone", "tone"))
     o = F.orient(L.get("angle", default_angle))
@@ -202,7 +216,7 @@ def spacing(F, L, default_angle=0):
         sep = F.scalar(L["sep"])
     else:
         # ink coverage ~ pen/sep, so make 1/sep (not sep) linear in tone
-        smin, smax = L.get("sep_min", 0.5), L.get("sep_max", 4.0)
+        smin, smax = _sep_lim(F, L.get("sep_min", 0.5)), _sep_lim(F, L.get("sep_max", 4.0))   # numbers or fields
         g = L.get("gamma", 1.0)
         t = np.clip(tone.raster(), 0, 1) ** g
         sep = Scalar(F.g, 1.0 / (1.0 / smax + (1.0 / smin - 1.0 / smax) * t))
@@ -318,7 +332,7 @@ def intaglio(F, L):
 def hilbert(F, L):
     tone = np.clip(F.scalar(L.get("tone", "tone")).raster(), 0, 1)
     g = float(L.get("gamma", 1.0))
-    smin, smax = float(L.get("sep_min", 0.6)), float(L.get("sep_max", 6.0))
+    smin, smax = _sep_num(F, L.get("sep_min", 0.6)), _sep_num(F, L.get("sep_max", 6.0))
     cutoff = float(L.get("cutoff", 0.0))
     W, H, res = F.g.W, F.g.H, F.g.res
     # integral image for fast mean tone of any rectangle
@@ -688,10 +702,11 @@ def flowfield(F, L):
         deg = float(L.get("angle", 0)) + float(L.get("swirl", 1.5)) * 180.0 * (nz - 0.5) * 2
         o = Orient.from_degrees(F.g, deg)
     mode = L.get("mode", "even")
-    smin, smax = float(L.get("sep_min", 0.6)), float(L.get("sep_max", 4.0))
+    smin, smax = _sep_num(F, L.get("sep_min", 0.6)), _sep_num(F, L.get("sep_max", 4.0))
     t = np.clip(tone.raster(), 0, 1) ** g
     if mode == "even":
-        sep = Scalar(F.g, 1.0 / (1.0 / smax + (1.0 / smin - 1.0 / smax) * t))
+        lo, hi = _sep_lim(F, L.get("sep_min", 0.6)), _sep_lim(F, L.get("sep_max", 4.0))   # numbers or fields
+        sep = Scalar(F.g, 1.0 / (1.0 / hi + (1.0 / lo - 1.0 / hi) * t))
         mask = _mask_above(tone, cutoff)
         ln = float(L.get("length", 0)) or None
         lines = streamlines(F.g.W, F.g.H, o, sep, mask=mask, dtest=L.get("dtest", 0.6), max_len=ln)

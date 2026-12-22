@@ -96,8 +96,20 @@ Every numeric setting (and `angle`, `tone`) accepts:
 - an expression, `"0.4 + 0.3*sin(x/15)"` or `{"expr": ...}`, where `x, y` (mm), `u, v` (0..1), `r` (mm from centre), `theta` (deg), `W, H` and every earlier named field are in scope, with numpy functions plus `smoothstep(a, b, t)`;
 - `{"noise": 20, "octaves": 3, "seed": 1}`: smooth value noise 0..1 with ~20 mm features;
 - `{"flow": "tone", "blur": 3, "mode": "contour"}`: a direction field from a field's edges (for `angle`).
+- `{"dist": <field or shapes>, "mode": "glow", "range": 20}`: the distance from an object's outline (see below).
 
 Examples: `"angle": {"expr": "theta + 90"}` gives concentric circles, `"angle": "swirl"` a named swirl field, `"sep": {"expr": "0.6 + 2*u"}` spacing that opens across the page, and `"tone": {"expr": "img * (u < 0.5)"}` confines a layer to the left half.
+
+## Distance from an object
+A field that is the distance from an object's outline: 1 at the outline, falling to 0 over **Fade over (mm)**. As the tone of a **Spacing** layer it packs the lines close at the object and opens them up further away.
+
+- **A 3MF:** Tone → 3MF → *Tone from* Wall / Depth / Glow.
+- **An image:** Tone → Image → **Tone from** anything but *The picture itself*. The object is the part of the picture darker than **Dark above** (Invert swaps it). An image field object has the same choice (**Field is**).
+- **A shape you draw:** Fields → **▭ draw / ◯ draw / ⬠ draw**, then drag on the preview (polygon: click points, click the first point or double-click to finish). Move it, resize it or drag its corners; **→ tone** or **→ selected layer** puts it to use, or type its name in any ƒ setting.
+- **Which way it fades:** away outside it, the object dark too, inward from the outline, darker deeper inside, or both ways.
+- **In millimetres:** *Distance in mm (for formulas)* gives the plain signed distance, negative inside. With a 3MF or image tone the same thing is the field `sdf`. So `0.6 + clip(d, 0, 60)/12` typed into **Densest** and **Sparsest** (ƒ) of a Spacing layer makes the line gap grow 1 mm for every 12 mm from the object.
+- Recipe: `{"dist": {"image": "photo.jpg"}, "threshold": 0.5, "mode": "glow", "range": 20}` or `{"dist": {"shapes": [{"type": "ellipse", "x": 60, "y": 25, "w": 60, "h": 40}]}, "mode": "raw"}`; `dist` also takes a field name or an expression (the object is where it is above `threshold`). Modes: `glow`, `halo`, `wall`, `depth`, `edge`, `solid`, `shell`, `raw`.
+- The distance is measured on the field grid, so it is good to about half a grid cell (0.12 mm at normal quality).
 
 ## Pen economy
 - Line ends are joined into zig-zag turnarounds (pen stays down) when the gap is under ~1.8x the local spacing, roughly square to the line, and inside the inked region. `"join": false` turns this off per layer.
