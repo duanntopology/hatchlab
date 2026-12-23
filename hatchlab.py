@@ -508,12 +508,48 @@ def pen_width(pen_mm, z):
     return pen_mm * max(0.15, 1.0 - max(0.0, float(z or 0)) / 3.0)
 
 
+def lb_slots(layers):
+    """the LightBurn layer (00-28) each hatchlab layer goes on, None for one with nothing drawn.
+    Every layer gets a LightBurn layer of its own: its colour's when no earlier layer has taken
+    it, else the next free one. So two hatch layers left on the same colour still arrive as two
+    LightBurn layers. Past 29 layers there are none left and a layer shares its colour's."""
+    drawn = [any(len(s) >= 2 for s in L["strokes"]) for L in layers]
+    cols = [str(L.get("color", "#000000")).upper() for L in layers]
+    slots, used, first = [None] * len(layers), set(), {}
+    for i, col in enumerate(cols):                       # first, each colour's own layer to the first layer that has it
+        if drawn[i] and col in LB_COLOURS and col not in first:
+            first[col] = slots[i] = LB_COLOURS.index(col)
+            used.add(slots[i])
+    for i, col in enumerate(cols):                       # then the rest, in order, on what is free
+        if not drawn[i] or slots[i] is not None:
+            continue
+        free = next((k for k in range(LB_FRAME) if k not in used), None)
+        if free is None:
+            free = first.get(col, 0)
+        first.setdefault(col, free)
+        slots[i] = free
+        used.add(free)
+    return slots
+
+
+def export_colours(layers):
+    """stroke colour per layer for the SVG another program opens: LightBurn sorts an SVG into
+    layers by colour, so each layer gets the colour of its own LightBurn layer (see lb_slots)."""
+    return [LB_COLOURS[s] if s is not None and s < len(LB_COLOURS) else L["color"]
+            for L, s in zip(layers, lb_slots(layers))]
+
+
 def svg_text(W, H, layers, pen_mm, fit=None, whole=False):
     """whole = the file another program opens: a laser line stays one path, in hatchlab's order, cut
-    only where the beam is off. Without it (the preview) laser lines are cut up by burn strength and
-    drawn as opacity, which arrives in LightBurn as thousands of fragments in a scattered order."""
+    only where the beam is off, and every layer has a colour of its own. Without it (the preview)
+    laser lines are cut up by burn strength and drawn as opacity, which arrives in LightBurn as
+    thousands of fragments in a scattered order, and layers keep the colours they were given."""
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}mm" height="{H}mm" '
            f'viewBox="0 0 {W} {H}">']
+    fit_of = {id(L): k for k, L in enumerate(layers)}
+    if whole:
+        layers = [dict(L, color=c) for L, c in zip(layers, export_colours(layers))]
+        fit_of = {id(L): k for k, L in enumerate(layers)}
     for L in layers:
         if L.get("power") is not None and whole:
             out.append(f'<g id="{L["name"]}" fill="none" stroke="{L["color"]}" stroke-width="{pen_mm}" '
@@ -526,7 +562,7 @@ def svg_text(W, H, layers, pen_mm, fit=None, whole=False):
             continue
         out.append(f'<g id="{L["name"]}" data-li="{L.get("li", "")}" fill="none" stroke="{L["color"]}" '
                    f'stroke-width="{pen_width(pen_mm, L.get("pen_z", 0)):.3g}" stroke-linecap="round" stroke-linejoin="round">')
-        strokes = fit[layers.index(L)] if fit else [(s, None) for s in L["strokes"]]
+        strokes = fit[fit_of[id(L)]] if fit else [(s, None) for s in L["strokes"]]
         for s, seg in strokes:
             if seg is None:
                 d = "M" + " L".join(f"{x:.2f} {y:.2f}" for x, y in s)
@@ -638,24 +674,22 @@ def lbrn_text(W, H, layers, origin=(0, 0), title=""):
     that order. A rectangle the size of the page comes along on a layer with its output off,
     so the whole thing selects and moves as the page and measures W x H.
 
-    One LightBurn layer per colour, with the layer's speed. A pen layer gets the power that
+    One LightBurn layer per hatchlab layer (lb_slots), with the layer's speed, even when two
+    layers have the same colour. A pen layer gets the power that
     pen_proxy reads as its pen height (and its changer pen); a laser layer gets its strongest
     power: LightBurn gives a layer one power, so a power ramp is only in the G-code. The
     low-power jumps of a continuous laser line go on a layer of their own ("<name> jumps")
     with their power, so LightBurn burns them fainter too."""
     ox, oy = float(origin[0]), float(origin[1])
     esc = lambda s: str(s).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
-    slots, cuts, shapes, used, jumps_note = {}, [], [], set(), False
-    for L in layers:
-        if not any(len(s) >= 2 for s in L["strokes"]):
+    slots, cuts, shapes, jumps_note = {}, [], [], False
+    own = lb_slots(layers)
+    used = {s for s in own if s is not None}
+    for li, (L, want) in enumerate(zip(layers, own)):
+        if want is None:
             continue
-        col = str(L.get("color", "#000000")).upper()
-        if col not in slots:
-            want = LB_COLOURS.index(col) if col in LB_COLOURS else None
-            if want is None or want in used:
-                want = next(i for i in range(LB_FRAME) if i not in used)
-            used.add(want)
-            slots[col] = want
+        if want not in slots.values():
+            slots[li] = want
             try:
                 speed = float(L.get("speed")) / 60.0
             except (TypeError, ValueError):
@@ -672,11 +706,16 @@ def lbrn_text(W, H, layers, origin=(0, 0), title=""):
                         f'        <speed Value="{speed:.4g}"/>\n'
                         + (f'        <numPasses Value="{passes}"/>\n' if passes > 1 else "")
                         + f'        <priority Value="{len(cuts)}"/>\n    </CutSetting>\n')
+        else:                                           # out of LightBurn layers: shares an earlier layer's
+            slots[li] = want
         runs = list(_lb_runs(L, jumps=True))
-        if any(j for _, j in runs) and (col, "jumps") not in slots:        # the jumps: same speed, their own power
-            want = next(i for i in range(LB_FRAME) if i not in used)
+        free = next((i for i in range(LB_FRAME) if i not in used), None)
+        if any(j for _, j in runs) and free is None:    # no LightBurn layer left for them: with their line
+            slots[(li, "jumps")] = slots[li]
+        elif any(j for _, j in runs):                   # the jumps: same speed, their own power
+            want = free
             used.add(want)
-            slots[(col, "jumps")] = want
+            slots[(li, "jumps")] = want
             jumps_note = True
             # LightBurn burns the whole line layer at one power, so the jumps get their share of that
             jpow = 100.0 * max((float(np.max(p)) for p in L["power"] if len(p)), default=1.0) * float(L.get("jump_scale") or 0.1)
@@ -691,7 +730,7 @@ def lbrn_text(W, H, layers, origin=(0, 0), title=""):
                         + (f'        <numPasses Value="{jpass}"/>\n' if jpass > 1 else "")
                         + f'        <priority Value="{len(cuts)}"/>\n    </CutSetting>\n')
         for s, is_jump in runs:
-            slot = slots[(col, "jumps")] if is_jump else slots[col]
+            slot = slots[(li, "jumps")] if is_jump else slots[li]
             verts = "".join(f"V{ox + x:.3f} {oy + H - y:.3f}c0x1c1x1" for x, y in s)
             prims = "".join(f"L{i} {i + 1}" for i in range(len(s) - 1))
             shapes.append(f'            <Shape Type="Path" CutIndex="{slot}">\n                <XForm>1 0 0 1 0 0</XForm>\n'

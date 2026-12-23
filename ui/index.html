@@ -240,6 +240,20 @@ const TOOLSP = WEBP.then(w => !w ? null : new Promise(ok => {
 
 // ------------------------------------------------------------------ schema
 const LB = ["#000000","#0000FF","#FF0000","#00E000","#D0D000","#FF8000","#00E0E0","#FF00FF","#B4B4B4","#0000A0"];
+// every layer gets a LightBurn colour of its own, so each arrives on its own LightBurn layer
+function freeColour(prefer, layers = S.layers) {
+  const used = new Set(layers.map(l => l.color));
+  if (prefer && !used.has(prefer)) return prefer;
+  return LB.find(c => !used.has(c)) || prefer || LB[layers.length % LB.length];
+}
+function spreadColours(layers) {     // a loaded drawing: later layers that repeat a colour move to a free one
+  const seen = new Set();
+  for (const L of layers) {
+    if (seen.has(L.color) && !L.pen) L.color = LB.find(c => !seen.has(c) && !layers.some(o => o.color === c)) || L.color;
+    seen.add(L.color);
+  }
+  return layers;
+}
 const P = {
   angle:   {label: "Angle (°)", min: -90, max: 90, step: 1, def: 0},
   sep:     {label: "Spacing (mm)", min: 0.3, max: 4, step: 0.05, def: 0.9},
@@ -736,6 +750,7 @@ function fromRecipe(r) {
     for (const [k, v] of Object.entries(o)) if (!known.has(k)) L.extra[k] = v;
     return L;
   });
+  spreadColours(s.layers);
   return s;
 }
 
@@ -1079,7 +1094,7 @@ function build() {
   S.layers.forEach((L, i) => side.append(layerSection(L, i)));
   const addSel = h("select", {}, h("option", {value: ""}, "+ add layer…"),
     ...Object.entries(STYLES).map(([k, v]) => h("option", {value: k}, v.label)));
-  addSel.onchange = () => { if (addSel.value) { const n = newLayer(addSel.value, S.layers.length); S.layers.push(n); SEL = n.uid; build(); renderSoon(10); } };
+  addSel.onchange = () => { if (addSel.value) { const n = newLayer(addSel.value, S.layers.length); n.color = freeColour(n.style === "outline" ? "#FF0000" : null); S.layers.push(n); SEL = n.uid; build(); renderSoon(10); } };
   side.append(addSel);
 
   // --- export
@@ -1314,10 +1329,11 @@ function layerSection(L, i) {
   styleSel.onchange = () => { const n = newLayer(styleSel.value, i); n.name = styleSel.value; n.color = L.color; n.tone = L.tone;
     n.src = L.src; n.masks = L.masks; n.arr = L.arr; n.uid = L.uid; S.layers[i] = n; build(); renderSoon(10); };
   const dup = h("button", {class: "icon", title: "duplicate layer", onclick: () => {
-    const c = JSON.parse(JSON.stringify(L)); c.uid = "L" + Math.random().toString(36).slice(2, 9); c.name = L.name + " copy";
+    const c = JSON.parse(JSON.stringify(L)); c.uid = "L" + Math.random().toString(36).slice(2, 9); c.name = L.name + " copy"; if (!c.pen) c.color = freeColour();
     S.layers.splice(i + 1, 0, c); SEL = c.uid; build(); renderSoon(10); }}, "⧉");
   const col = h("select", {style: "width:44px"}, ...LB.map((c, k) => h("option", {value: c, selected: c === L.color}, String(k).padStart(2, "0"))));
-  col.onchange = () => { L.color = col.value; build(); renderSoon(10); };
+  col.onchange = () => { const o = S.layers.find(x => x !== L && x.color === col.value && !x.pen); if (o) o.color = L.color;
+    L.color = col.value; build(); renderSoon(10); };
   const up = h("button", {class: "icon", title: "move up", onclick: () => { if (i > 0) { [S.layers[i - 1], S.layers[i]] = [S.layers[i], S.layers[i - 1]]; build(); renderSoon(10); } }}, "↑");
   const del = h("button", {class: "icon", title: "delete layer", onclick: () => { S.layers.splice(i, 1); build(); renderSoon(10); }}, "×");
 

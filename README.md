@@ -122,7 +122,7 @@ A field that is the distance from an object's outline: 1 at the outline, falling
 
 ## Into LightBurn
 - **LightBurn project:** `out/<name>_hatchlab.lbrn2` (the **Open in LightBurn** button). The drawing at its true size, every stroke one path in the order hatchlab planned them, the project's optimisation set to keep that order, and each layer's speed and power filled in. The page comes along as a rectangle on layer 29 with its output off, so the group measures the page size and can be dragged into place; its front-left corner starts at the paper X / Y (Canvas → Paper). LightBurn gives a layer one power, so a laser power ramp is only in the G-code. If you save the project from LightBurn, the next export writes `_v2` beside it instead of replacing it.
-- **SVG:** File → Import `out/<name>.svg`. Each layer has its own LightBurn colour (00 black, 01 blue, ...). Set each LightBurn layer to **Line** mode (not Fill), power > 0, speed ~2000 mm/min.
+- **SVG:** File → Import `out/<name>.svg`. Each layer has its own LightBurn colour (00 black, 01 blue, ...), so every hatch layer arrives on a LightBurn layer of its own: two layers left on the same colour are split on export, the later one moving to the next free colour. The LightBurn project does the same. Set each LightBurn layer to **Line** mode (not Fill), power > 0, speed ~2000 mm/min.
 - **G-code:** Laser panel → **Run GCode** with `out/<name>.gcode`. Absolute machine coordinates, with `gcode.origin_mm` as the drawing's bottom-left corner. After a proxy restart, 0,0 is wherever the head was.
 
 Recipes live in `recipes/`. `make_test_image.py` makes `recipes/test_forms.png`, the test image the example recipes use.
@@ -209,7 +209,7 @@ Each pen layer has a **Pen height (mm)** setting, just under Draw speed. Recipe 
 Each pen layer has a **Pen** choice under Pen height: on the head, 1 black, 2 red, 3 blue. Recipe key: `pen` (1–3; absent = no pen change).
 
 - **In the G-code:** `T1` / `T2` / `T3` on its own line before the layer. `pen_changer.py` (the plotter's 3-pen add-on) parks the pen it holds and fetches that one from the rack. `pen_proxy.py` and GRBL accept and ignore T, so the file still runs on the single-pen set-up.
-- **Colour:** choosing a pen sets the layer colour to the pen's (black, red, blue = LightBurn layers 00, 02, 01), so the SVG arrives in LightBurn already split by pen.
+- **Colour:** choosing a pen sets the layer colour to the pen's (black, red, blue = LightBurn layers 00, 02, 01), so the SVG arrives in LightBurn already split by pen. A second layer on the same pen goes to the next free LightBurn layer; the LightBurn project sets its power to that pen for you, in an SVG you set it yourself.
 - **In LightBurn:** give each of those layers a power ending in the pen number: 90.1 %, 90.2 %, 90.3 %. The layer shows the hint.
 - Order the layers by pen to keep the number of changes down; a change takes roughly 10–15 s.
 
