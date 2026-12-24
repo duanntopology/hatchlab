@@ -425,6 +425,7 @@ function setPaper(x, y, w, h) {
   if (typeof PLOT !== "undefined") PLOT.box = null;   // an old frame no longer says anything about this paper
   return true;
 }
+const BMP = {width: 2000, underlay: false, strength: 30, colours: false, transparent: false, format: "png"};   // "Export bitmap" options (this session only)
 const ARM_OFF = new Set();      // layer uids left out of "Send to robot arm" (this session only)
 function freshState() {
   return {
@@ -1152,6 +1153,52 @@ function build() {
         h("button", {class: "small primary", title: lbTitle, onclick: () => openLB(j.lbrn)}, "Open in LightBurn"),
         h("button", {class: "small", title: "The SVG instead: LightBurn re-plans the order itself and measures only the lines", onclick: () => openLB(j.svg)}, "SVG in LightBurn")));
   }}, "Export SVG + G-code");
+  // --- bitmap: the drawing as a picture, with or without the tone picture under the lines
+  const bmOut = h("div", {class: "paths"});
+  const bmW = h("input", {type: "number", class: "num", min: 200, max: 12000, step: 100, value: BMP.width, style: "width:80px"});
+  const bmSize = h("span", {class: "hint", style: "margin-left:8px"});
+  const bmS = h("input", {type: "range", min: 5, max: 100, step: 5, value: BMP.strength});
+  const bmSn = h("span", {class: "hint", style: "margin-left:6px"});
+  const bmCb = (k, label, title) => { const c = h("input", {type: "checkbox", checked: !!BMP[k]}); c.onchange = () => { BMP[k] = c.checked; bmSync(); };
+    return [c, h("label", {class: "toggle", title, style: "display:block;margin:2px 0"}, c, " " + label)]; };
+  const [bmU, bmUl] = bmCb("underlay", "picture under the lines (underlay)", "the tone picture, faded, behind the lines: a photo at the bitmap's own resolution");
+  const [, bmCl] = bmCb("colours", "layer colours", "lines in their layer colours instead of black");
+  const [bmT, bmTl] = bmCb("transparent", "transparent background", "no white behind the lines, to put over anything (PNG only, no underlay)");
+  const bmFmt = h("select", {}, h("option", {value: "png", selected: BMP.format !== "jpg"}, "PNG"), h("option", {value: "jpg", selected: BMP.format === "jpg"}, "JPEG"));
+  const bmSync = () => {
+    BMP.width = Math.min(12000, Math.max(200, Math.round(+bmW.value || 2000)));
+    BMP.strength = +bmS.value; BMP.format = bmFmt.value;
+    if (BMP.format === "jpg" && BMP.transparent) { BMP.transparent = false; bmT.checked = false; }
+    bmT.disabled = BMP.format === "jpg";
+    bmU.disabled = bmS.disabled = BMP.transparent;
+    bmSn.textContent = BMP.strength + " %";
+    bmSize.textContent = `× ${Math.round(BMP.width * S.H / S.W)} px (${Math.round(BMP.width / S.W * 25.4)} dpi at ${+S.W} mm wide)`;
+  };
+  bmW.onchange = bmS.oninput = bmFmt.onchange = bmSync;
+  bmSync();
+  const bmB = h("button", {onclick: async () => {
+    const st = document.getElementById("status"); let recipe, j;
+    bmSync();
+    try { recipe = toRecipe(); } catch (e) { return showErr("recipe: " + e.message); }
+    st.className = ""; st.textContent = "making the bitmap…";
+    try { j = await (await fetch("/api/bitmap", {method: "POST", body: JSON.stringify({recipe, name: S.name, opt: BMP})})).json(); }
+    catch (e) { j = {error: String(e)}; }
+    if (j.error) return showErr(j.error);
+    st.textContent = "bitmap written";
+    bmOut.innerHTML = "";
+    bmOut.append(h("div", {}, WEB ? j.bitmap.split("/").pop() : j.bitmap), h("div", {class: "hint"}, `${j.px[0]} × ${j.px[1]} px`),
+      h("div", {style: "margin-top:6px"}, WEB
+        ? h("button", {class: "small", onclick: () => WEB.download(j.bitmap).catch(e => showErr(String(e)))}, "Download bitmap")
+        : h("button", {class: "small", onclick: () => fetch("/api/reveal", {method: "POST", body: JSON.stringify({path: j.bitmap})})}, "Show in Finder")));
+  }}, "Export bitmap");
+  const bmRows = h("div", {style: "margin-top:12px;padding-top:10px;border-top:1px solid #ddd"},
+    h("div", {class: "row wide"}, h("label", {title: "how wide the picture is, in pixels; the height follows the page"}, "Bitmap width (px)"), h("span", {}, bmW, bmSize)),
+    h("div", {class: "row wide"}, h("label", {}, "Format"), bmFmt),
+    bmUl,
+    h("div", {class: "row wide"}, h("label", {title: "how dark the picture under the lines is"}, "Underlay strength"), h("span", {style: "display:flex;align-items:center"}, bmS, bmSn)),
+    bmCl, bmTl,
+    h("div", {style: "margin-top:6px"}, bmB), bmOut,
+    WEB ? null : h("div", {class: "hint"}, "A whole folder of pictures through this recipe: save the recipe, then run batch.py (see the README)."));
   // --- robot arm (CLAWDE): loads the drawing on its Draw page; the operator presses Draw there
   const armOut = h("div", {class: "paths"});
   // which layers go to the arm: drawn in layer-list order, top first (↑ in a layer's header moves it)
@@ -1289,6 +1336,7 @@ function build() {
     S.arcs ? numRow("Arc tolerance (mm)", () => S.arcTol, v => S.arcTol = v, 0.005, 0.2, 0.005) : null,
     S.machine === "laser" ? null : h("div", {class: "hint"}, "LightBurn project: opens at true size with speed and power set, strokes in hatchlab's order; move it into place there. SVG: import in LightBurn, set each layer to Line mode. G-code: Laser panel → Run GCode (draws from machine 0,0)."),
     exB, exOut,
+    bmRows,
     S.machine === "laser" || WEB ? null : h("div", {style: "margin-top:10px"}, armPick, armB, armOut)]));
   document.getElementById("title").textContent = S.name;
 }

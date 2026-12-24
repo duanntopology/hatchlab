@@ -907,6 +907,85 @@ def write_png(path, W, H, layers, pen_mm, px_per_mm=6, ink=True):
     im.save(path)
 
 
+def underlay_tone(recipe, F, base_dir, px_per_mm):
+    """the page's tone as a raster (0 white .. 1 black) to put under a bitmap's lines, or None.
+    A picture is read again at the bitmap's own resolution, so it is as sharp as the lines;
+    any other tone (formula, noise, 3MF) is the field as it was rendered."""
+    W, H = recipe["size_mm"]
+    spec = (recipe.get("fields") or {}).get("tone")
+    if isinstance(spec, dict) and "image" in spec and "dist" not in spec and "implicit" not in spec:
+        try:
+            res = max(1.0 / px_per_mm, math.sqrt(W * H / 24e6))           # 24 megapixels at most
+            return FieldSet(Grid(W, H, res), {"tone": spec}, base_dir).scalars["tone"].raster()
+        except Exception:
+            pass
+    t = F.scalars.get("tone") if F is not None else None
+    return None if t is None or t.const is not None else t.raster()
+
+
+def bitmap(W, H, layers, pen_mm, width_px=2000, underlay=None, strength=0.3, colours=False, transparent=False):
+    """the drawing as a picture (a PIL image) `width_px` wide, lines at their real width.
+    underlay    a tone raster (see underlay_tone) shown under the lines at `strength` (0..1)
+    colours     lines in their layer colours instead of ink black
+    transparent no background at all (and so no underlay): an RGBA picture
+    A laser layer's lines are shaded by burn strength, the strongest as dark as a pen line."""
+    pw = int(max(16, round(width_px)))
+    ph = int(max(1, round(pw * H / W)))
+    ss = 2 if max(pw, ph) <= 5000 else 1                  # drawn larger and scaled down: smooth edges
+    k = pw * ss / W
+    size = (pw * ss, ph * ss)
+    if transparent:
+        im = Image.new("RGBA", size, (255, 255, 255, 0))
+    else:
+        im = Image.new("RGB", size, "white")
+        if underlay is not None and strength > 0:
+            a = np.clip(np.asarray(underlay, dtype=float), 0, 1) * min(1.0, float(strength))
+            im = Image.fromarray((255 * (1 - a)).astype(np.uint8)).resize(size, Image.BICUBIC).convert("RGB")
+    for L in layers:
+        m = Image.new("L", size, 0)                       # where this layer's ink is, and how strong
+        dr = ImageDraw.Draw(m)
+        if L.get("power") is not None:
+            w = max(1, int(round(pen_mm * k)))
+            for s, p in zip(L["strokes"], _energy(L)):
+                q = np.round(np.clip(p, 0, 1) * 255).astype(int)
+                i, n = 0, len(q)
+                while i < n:                              # runs of one strength, each drawn as one line
+                    j = i
+                    while j + 1 < n and q[j + 1] == q[i]:
+                        j += 1
+                    if q[i] > 0:
+                        dr.line([(x * k, y * k) for x, y in s[i:j + 2]], fill=int(q[i]), width=w, joint="curve")
+                    i = j + 1
+        else:
+            w = max(1, int(round(pen_width(pen_mm, L.get("pen_z", 0)) * k)))
+            for s in L["strokes"]:
+                if len(s) >= 2:
+                    dr.line([(x * k, y * k) for x, y in s], fill=255, width=w, joint="curve")
+        ink = Image.new("RGB", size, L["color"] if colours else "#1a1a1a")
+        if transparent:
+            ink.putalpha(m)
+            im = Image.alpha_composite(im, ink)
+        else:
+            im.paste(ink, mask=m)
+    return im.resize((pw, ph), Image.LANCZOS) if ss > 1 else im
+
+
+def write_bitmap(path, W, H, layers, pen_mm, **kw):
+    """bitmap() saved as a PNG, or a JPEG when the name ends in .jpg; the file carries the
+    resolution that makes it the page's real size. Returns (width, height) in pixels."""
+    im = bitmap(W, H, layers, pen_mm, **kw)
+    dpi = im.size[0] / W * 25.4
+    if os.path.splitext(path)[1].lower() in (".jpg", ".jpeg"):
+        if im.mode == "RGBA":                             # JPEG has no transparency: on white
+            bg = Image.new("RGB", im.size, "white")
+            bg.paste(im, mask=im.getchannel("A"))
+            im = bg
+        im.save(path, quality=93, dpi=(dpi, dpi))
+    else:
+        im.save(path, dpi=(dpi, dpi))
+    return im.size
+
+
 def write_tone_png(path, F, name="tone"):
     if name in F.scalars:
         a = np.clip(F.scalars[name].raster(), 0, 1)

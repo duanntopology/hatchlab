@@ -211,6 +211,25 @@ def export(recipe, name, lb_origin=None):
             "recipe": base + "_recipe.json", "total": res["total"], "lb_origin": list(lbo)}
 
 
+def export_bitmap(recipe, name, opt=None):
+    """the drawing as a picture in out/: opt = {width (px), underlay, strength (%), colours, transparent, format}"""
+    opt = opt or {}
+    name = _clean(name, "hatch")
+    res, (grid, F, layers, fit) = render(recipe)
+    W, H = recipe["size_mm"]
+    width = int(min(12000, max(100, float(opt.get("width") or 2000))))
+    transparent = bool(opt.get("transparent"))
+    under = bool(opt.get("underlay")) and not transparent
+    ext = "jpg" if opt.get("format") == "jpg" else "png"
+    os.makedirs(OUT, exist_ok=True)
+    path = os.path.join(OUT, f"{name}_bitmap{'_underlay' if under else '_transparent' if transparent else ''}.{ext}")
+    px = hatchlab.write_bitmap(path, W, H, layers, recipe.get("pen_mm", 0.4), width_px=width,
+                               underlay=hatchlab.underlay_tone(recipe, F, RECIPES, width / W) if under else None,
+                               strength=float(opt.get("strength", 30)) / 100, colours=bool(opt.get("colours")),
+                               transparent=transparent)
+    return {"bitmap": path, "px": list(px)}
+
+
 ARM = os.environ.get("CLAWDE_URL", "http://127.0.0.1:8099")     # clawded.py, the robot arm's server
 
 
@@ -503,6 +522,9 @@ class H(BaseHTTPRequestHandler):
             if p == "/api/export":
                 b = self._json()
                 return self._send(200, export(b["recipe"], b.get("name"), b.get("lb_origin")))
+            if p == "/api/bitmap":
+                b = self._json()
+                return self._send(200, export_bitmap(b["recipe"], b.get("name"), b.get("opt")))
             if p.startswith("/api/recipe/"):
                 from urllib.parse import unquote
                 name = _clean(unquote(p.rsplit("/", 1)[1]))      # "a b" -> a_b, not a_20b

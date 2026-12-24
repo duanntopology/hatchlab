@@ -126,6 +126,39 @@ A field that is the distance from an object's outline: 1 at the outline, falling
 - **SVG:** File → Import `out/<name>.svg`. Each layer has its own LightBurn colour (00 black, 01 blue, ...), so every hatch layer arrives on a LightBurn layer of its own: two layers left on the same colour are split on export, the later one moving to the next free colour. The LightBurn project does the same. Set each LightBurn layer to **Line** mode (not Fill), power > 0, speed ~2000 mm/min.
 - **G-code:** Laser panel → **Run GCode** with `out/<name>.gcode`. Absolute machine coordinates, with `gcode.origin_mm` as the drawing's bottom-left corner. After a proxy restart, 0,0 is wherever the head was.
 
+## As a picture (bitmap), and a whole folder at once (`batch.py`)
+**Export → Export bitmap** saves the drawing as a picture, `out/<name>_bitmap.png`, with the lines at their real width.
+- **Bitmap width (px):** the height follows the page. The file carries the resolution that makes it the page's real size.
+- **Picture under the lines (underlay):** the tone picture, faded, behind the lines (`out/<name>_bitmap_underlay.png`). **Underlay strength** sets how dark it is. A photo is read again at the bitmap's own resolution, so it is as sharp as the lines; it has the tone adjustments (gamma, contrast, brightness, blur) the lines were made from.
+- **Layer colours:** lines in their layer colours instead of black.
+- **Transparent background:** no white behind the lines, to put over anything (`out/<name>_bitmap_transparent.png`; PNG only, no underlay).
+- **Format:** PNG or JPEG.
+- On the laser, each line is as dark as it burns: the strongest burn is as dark as a pen line.
+
+`batch.py` runs every picture in a folder through one recipe, for a set of portraits in one look:
+
+```
+.venv/bin/python batch.py recipes/my_look.json ~/Pictures/speakers                 # -> ~/Pictures/speakers/hatchlab/<picture>_hatchlab.png
+.venv/bin/python batch.py recipes/my_look.json ~/Pictures/speakers --both           # with and without the picture under the lines
+.venv/bin/python batch.py recipes/my_look.json ~/Pictures/speakers --underlay --strength 40 --width 1600 --jpg --out ~/Desktop/done
+```
+
+1. Set up the look on the page with one of the pictures, then **save recipe** (it goes to `recipes/<name>.json`).
+2. Run `batch.py` with that recipe and the folder. Each picture takes the place of the recipe's tone picture; page size, layers and tone adjustments stay.
+3. The results are in `FOLDER/hatchlab/` (or `--out`): `<picture>_hatchlab.png`, and `<picture>_hatchlab_underlay.png` with `--underlay` or `--both`.
+
+| option | what it does |
+|---|---|
+| `--underlay`, `--both`, `--strength N` | the picture under the lines; both versions; how dark it is (0-100, default 30) |
+| `--width PX`, `--jpg`, `--transparent`, `--colours` | as on the page (default 2000 px, PNG, white background, black lines) |
+| `--match` | the page takes each picture's proportions (same area as the recipe's page), so nothing is cropped. Without it every result has the recipe's page shape, and the tone's **Fit** (cover / contain) decides what a picture of another shape loses or leaves empty |
+| `--size W H` | another page size in mm for every picture |
+| `--svg`, `--lbrn` | also the SVG / the LightBurn project of each, to plot or burn them |
+| `--skip-existing` | leaves out pictures already done, to carry on a stopped run |
+| `--recursive` | pictures in sub-folders too |
+
+A picture that cannot be read is reported and the rest carry on. Phone photos stand the right way up, and HEIC is read on a Mac. Results of an earlier run are never taken as pictures, so the same command can be run again. A recipe whose picture was placed by hand fills the page instead (`cover`).
+
 Recipes live in `recipes/`. `make_test_image.py` makes `recipes/test_forms.png`, the test image the example recipes use.
 
 The page opens on `recipes/hatchlab_wordmark.png`, and Tone → 3MF starts on `models/Hatchlab_wordmark_261221_v3.3mf`,

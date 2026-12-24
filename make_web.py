@@ -13,7 +13,7 @@ import os
 import subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKIP = {"make_web.py", "make_test_3mf.py", "make_test_image.py"}     # not needed to run the page
+SKIP = {"make_web.py", "make_test_3mf.py", "make_test_image.py", "batch.py"}     # not needed to run the page
 
 
 def main():

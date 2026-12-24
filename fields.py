@@ -22,7 +22,7 @@ Specs (anything a recipe parameter can be):
 import math
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageFilter, ImageOps
 from scipy import ndimage
 
 
@@ -142,7 +142,7 @@ def image_field(grid, spec, base_dir="."):
 
 
 def _image_field(grid, spec, path):
-    im = Image.open(path).convert("L")
+    im = ImageOps.exif_transpose(Image.open(path)).convert("L")     # a phone photo the way up it was taken
     if spec.get("place"):
         return _placed_image(grid, spec, im)
     tw, th = grid.nx, grid.ny
