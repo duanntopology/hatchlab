@@ -340,6 +340,11 @@ const P = {
   f_dark:   {label: "Speed in darks", min: 100, max: 12000, step: 50, def: 1000, nofx: true},
   f_light:  {label: "Speed in lights", min: 100, max: 12000, step: 50, def: 4000, nofx: true},
   wcount:   {label: "Walls", min: 1, max: 8, step: 1, def: 2, nofx: true, key: "count"},
+  csize:    {label: "Character size (mm)", min: 1, max: 40, step: 0.1, def: 4, nofx: true, key: "size"},
+  clead:    {label: "Row spacing (× size)", min: 0.5, max: 2.5, step: 0.01, def: 1, nofx: true, key: "leading"},
+  ctrack:   {label: "Letter gap (× size)", min: -0.3, max: 1, step: 0.01, def: 0, nofx: true, key: "tracking"},
+  csteps:   {label: "Tone steps", min: 2, max: 12, step: 1, def: 6, nofx: true, key: "steps"},
+  cfill:    {label: "Fill line spacing (mm)", min: 0.05, max: 2, step: 0.01, def: 0.3, nofx: true, key: "fill_sep"},
   woffset:  {label: "Inset (mm)", min: 0, max: 5, step: 0.05, def: 0, nofx: true, key: "offset"},
 };
 const FDM_DEF = {layer_h: 0.2, first_h: 0.28, line_w: 0.45, temp: 200, bed_temp: 60, speed: 50, wall_speed: 35, first_speed: 20,
@@ -376,7 +381,7 @@ const LASER = ["p_min", "p_max", "p_off", "p_step", "passes"];
 const CLEAN = ["smooth", "min_len", "simplify"];
 const TONEADJ = ["t_contrast", "t_brightness", "t_gamma", "t_blur"];
 const TONE_DEF = {outline: {t_blur: 0.5}};
-const CLEAN_DEF = {outline: {smooth: 0.3, min_len: 2}, reaction: {smooth: 0.3, min_len: 1}, contours: {smooth: 0.3, min_len: 1}};
+const CLEAN_DEF = {outline: {smooth: 0.3, min_len: 2}, reaction: {smooth: 0.3, min_len: 1}, contours: {smooth: 0.3, min_len: 1}, chars: {simplify: 0.02}};
 const STYLES = {
   crosshatch: {label: "Crosshatch", params: ["sep", "angle", "feather"], levels: true},
   spacing:    {label: "Spacing",    params: ["angle", "sep_min", "sep_max", "gamma", "cutoff"]},
@@ -393,6 +398,7 @@ const STYLES = {
   contours:   {label: "Contour lines", params: ["n_levels", "h_blur", "bold_every", "gamma", "cutoff"], nofx: true, contours: true},
   outline:    {label: "Outline",    params: [], outline: true},
   scan:       {label: "Scan lines (laser greyscale)", params: ["lsep", "langle"], nofx: true},
+  chars:      {label: "Characters (text fill)", params: ["csize", "clead", "ctrack", "langle", "cutoff"], nofx: true, chars: true},
   perimeters: {label: "Perimeters (walls)", params: ["wcount", "woffset"], nofx: true},
   paths:      {label: "Fixed paths (labels)", params: [], nofx: true, hidden: true},
 };
@@ -457,6 +463,7 @@ function newLayer(style, i) {
   if (style === "spiral") { Object.assign(L.vals, {amp: 0.55, freq: 0.8, cutoff: 0.05}); L.spShape = "spiral"; L.spMode = "wave"; L.spTurn = "ccw"; L.cutoffOn = false; }
   if (style === "flowfield") { Object.assign(L.vals, {sep_min: 0.6, sep_max: 3.5, cutoff: 0.05, length: 0}); L.ffMode = "even"; L.overlap = false; }
   if (style === "truchet") { Object.assign(L.vals, {cutoff: 0.05}); L.tMotif = "arcs"; L.tBy = "lines"; }
+  if (style === "chars") { Object.assign(L.vals, {cutoff: 0.05}); L.cText = "HATCHLAB "; L.cFont = ""; L.cBold = false; L.cItalic = false; L.cMono = false; L.cDraw = "outline"; }
   if (style === "voronoi") { Object.assign(L.vals, {cutoff: 0.04, gamma: 1.2}); L.vRender = "tsp"; L.vPlace = "tone"; L.vFill = false; L.vVeins = ""; }
   if (style === "stochastic") { Object.assign(L.vals, {sep: 0.9, cutoff: 0.06}); L.sMode = "scribble"; L.randAngle = true; L.liftLight = true; }
   if (style === "intaglio") {
@@ -542,6 +549,15 @@ function toRecipe() {
       o.mode = L.ffMode; o.sep_min = +L.vals.sep_min; o.sep_max = +L.vals.sep_max;
       if (+L.vals.length > 0) o.length = +L.vals.length;
       if (L.ffMode === "particles") { o.count = +L.vals.count; o.overlap = !!L.overlap; o.gap = +L.vals.gap; if (!(+L.vals.length > 0)) o.length = 25; }
+    }
+    if (L.style === "chars") {
+      o.text = L.cText || ""; o.steps = +L.vals.csteps; o.draw = L.cDraw || "outline";
+      if ((L.cFont || "").trim()) o.font = L.cFont.trim();
+      if (L.cBold) o.bold = true;
+      if (L.cItalic) o.italic = true;
+      if (L.cMono) o.mono = true;
+      if (o.draw !== "outline") o.fill_sep = +L.vals.cfill;
+      Object.assign(o, glyphsFor(L));               // glyphs + seq: the outlines, traced here from the font
     }
     if (L.style === "truchet") {
       o.motif = L.tMotif; o.by = L.tBy;
@@ -674,7 +690,7 @@ function fromRecipe(r) {
     if (typeof o.jump_power === "number") L.vals.jump_power = o.jump_power;
     if (typeof o.pen_z === "number") L.vals.pen_z = o.pen_z;
     L.pen = [1, 2, 3].includes(+o.pen) ? +o.pen : 0;
-    const known = new Set(["edits", "pen_z", "pen", "t_invert", "mask_invert", "source", "mask", "array", "height", "shade", "n_levels", "h_blur", "bold_every", "phase_jitter", "seed", "shape", "turn", "amp", "freq", "pitch", "cx", "cy", "sep_min", "sep_max", "length", "count", "overlap", "gap", "motif", "by", "lines_max", "lines", "tile_min", "render", "r_min", "r_max", "loop", "hop", "lift_light", "dash_len", "jitter", "mode", "angle", "light", "dark", "render", "sep", "follow", "angle", "flow_blur", "cross_above", "cross_angle", "continuous", "max_jump", "jump_power", "style", "name", "color", "enabled", "tone", "join", "levels", "mode", "power", "dither", "dot", "vary_speed", "speed_from", "f_dark", "f_light", ...LASER, ...STYLES[o.style].params.map(k => P[k].key || k), "speed", "cutoff", ...CLEAN, ...TONEADJ, "detail", "strength"]);
+    const known = new Set(["edits", "pen_z", "pen", "t_invert", "mask_invert", "source", "mask", "array", "height", "shade", "n_levels", "h_blur", "bold_every", "phase_jitter", "seed", "shape", "turn", "amp", "freq", "pitch", "cx", "cy", "sep_min", "sep_max", "length", "count", "overlap", "gap", "motif", "by", "lines_max", "lines", "tile_min", "render", "r_min", "r_max", "loop", "hop", "lift_light", "dash_len", "jitter", "mode", "angle", "light", "dark", "render", "sep", "follow", "angle", "flow_blur", "cross_above", "cross_angle", "continuous", "max_jump", "jump_power", "style", "name", "color", "enabled", "tone", "join", "levels", "mode", "power", "dither", "dot", "vary_speed", "speed_from", "f_dark", "f_light", "text", "font", "bold", "italic", "mono", "draw", "fill_sep", "steps", "glyphs", "seq", ...LASER, ...STYLES[o.style].params.map(k => P[k].key || k), "speed", "cutoff", ...CLEAN, ...TONEADJ, "detail", "strength"]);
     L.name = o.name || o.style; L.color = o.color || LB[i % LB.length]; L.enabled = o.enabled !== false;
     L.join = o.join !== false;
     L.edits = Array.isArray(o.edits) ? o.edits : [];
@@ -702,6 +718,14 @@ function fromRecipe(r) {
     if (o.style === "flowfield") {
       L.ffMode = o.mode || "even"; L.overlap = !!o.overlap;
       for (const k of ["sep_min", "sep_max", "length", "count", "gap"]) if (o[k] !== undefined) L.vals[k] = o[k];
+    }
+    if (o.style === "chars") {
+      L.cText = typeof o.text === "string" ? o.text : "HATCHLAB "; L.cFont = typeof o.font === "string" ? o.font : "";
+      L.cBold = !!o.bold; L.cItalic = !!o.italic; L.cMono = !!o.mono; L.cDraw = o.draw || "outline";
+      if (typeof o.fill_sep === "number") L.vals.cfill = o.fill_sep;
+      if (typeof o.steps === "number") L.vals.csteps = o.steps;
+      // the outlines the recipe came with: used when its font is not on this computer
+      if (Array.isArray(o.glyphs) && Array.isArray(o.seq)) L.cSaved = {key: glyphKey(L), glyphs: o.glyphs, seq: o.seq};
     }
     if (o.style === "truchet") {
       L.tMotif = o.motif || "arcs"; L.tBy = o.by || "lines";
@@ -1269,6 +1293,231 @@ function build() {
   document.getElementById("title").textContent = S.name;
 }
 
+// ------------------------------------------------------------------ characters style
+// The outline of every character is traced here, from the browser's own drawing of it, so any font this
+// computer has can be used; the outlines travel in the recipe (1/1000 em, y down from the baseline).
+const GLYPHS = new Map();                          // font + character -> {a: advance, p: [flat x, y, ...]}
+const GPX = 160;                                   // em size, in pixels, a character is drawn at for tracing
+const FONT_GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-serif|ui-sans-serif|ui-monospace|ui-rounded)$/i;
+const FONT_TRY = ["American Typewriter", "Apple Chancery", "Arial", "Arial Black", "Arial Narrow", "Arial Rounded MT Bold", "Avenir", "Avenir Next", "Avenir Next Condensed",
+  "Bahnschrift", "Baskerville", "Bodoni 72", "Bradley Hand", "Brush Script MT", "Calibri", "Cambria", "Candara", "Century Gothic", "Chalkboard", "Chalkduster", "Comic Sans MS",
+  "Consolas", "Copperplate", "Courier", "Courier New", "DejaVu Sans", "DejaVu Sans Mono", "DejaVu Serif", "Didot", "DIN Alternate", "DIN Condensed", "Franklin Gothic Medium",
+  "Futura", "Garamond", "Geneva", "Georgia", "Gill Sans", "Helvetica", "Helvetica Neue", "Hoefler Text", "Impact", "Ink Free", "Liberation Sans", "Liberation Serif",
+  "Lucida Console", "Lucida Grande", "Luminari", "Marker Felt", "Menlo", "Monaco", "Noteworthy", "Noto Sans", "Noto Serif", "Open Sans", "Optima", "Palatino", "Papyrus",
+  "Phosphate", "Roboto", "Rockwell", "Savoye LET", "Segoe Print", "Segoe Script", "Segoe UI", "SignPainter", "Skia", "Snell Roundhand", "Tahoma", "Times", "Times New Roman",
+  "Trattatello", "Trebuchet MS", "Ubuntu", "Verdana", "Zapfino"];
+const FONT_FOUND = new Map(), FONT_LOCAL = new Map(), FONT_LOADED = new Set();   // FONT_LOCAL: full name -> the browser's font record
+function fontFamily(name) {
+  name = (name || "").trim();
+  if (!name) return "sans-serif";
+  return FONT_GENERIC.test(name) ? name : `"${name.replace(/["\\]/g, "")}", sans-serif`;
+}
+function fontSpec(L, px = GPX) { return `${L.cItalic ? "italic " : ""}${L.cBold ? "bold " : ""}${px}px ${fontFamily(L.cFont)}`; }
+function glyphKey(L) { return JSON.stringify([L.cText || "", (L.cFont || "").trim(), !!L.cBold, !!L.cItalic]); }
+function fontCtx() {
+  const cv = fontCtx.cv || (fontCtx.cv = document.createElement("canvas"));
+  return cv.getContext("2d", {willReadFrequently: true});
+}
+// is there a font of this name here? A missing one is drawn in a fallback font, which has that font's widths
+function fontFound(name) {
+  name = (name || "").trim();
+  if (!name || FONT_GENERIC.test(name) || FONT_LOADED.has(name)) return true;
+  if (FONT_FOUND.has(name)) return FONT_FOUND.get(name);
+  const ctx = fontCtx(), q = `"${name.replace(/["\\]/g, "")}"`;
+  const w = f => { ctx.font = `72px ${f}`; return ctx.measureText("mmmmmmmmmmlli10WQ@gy").width; };
+  const ok = w(`${q}, monospace`) !== w("monospace") || w(`${q}, serif`) !== w("serif");
+  FONT_FOUND.set(name, ok);
+  return ok;
+}
+function fontList() {
+  let dl = document.getElementById("fontnames");
+  if (!dl) { dl = h("datalist", {id: "fontnames"}); document.body.append(dl); }
+  if (!dl.childElementCount) {
+    const names = FONT_LOCAL.size ? [...new Set([...FONT_LOCAL.values()].map(f => f.family)), ...FONT_LOCAL.keys()] : FONT_TRY.filter(fontFound);
+    dl.replaceChildren(...[...new Set([...names, "serif", "sans-serif", "monospace", "cursive", "fantasy"])].map(n => h("option", {value: n})));
+  }
+  return dl;
+}
+// every font the computer has, from the browser's font list (Chrome and Edge, after the person allows it)
+async function fontsFromComputer() {
+  const fonts = await window.queryLocalFonts();
+  FONT_LOCAL.clear();
+  for (const f of fonts) FONT_LOCAL.set(f.fullName, f);
+  const dl = document.getElementById("fontnames");
+  if (dl) dl.replaceChildren();
+  fontList();
+  return new Set(fonts.map(f => f.family)).size;
+}
+// a single face picked by its full name (say "Futura Condensed ExtraBold") is read from the computer and loaded
+// under that name; a family name needs nothing, the browser finds it itself
+async function fontEnsure(name) {
+  name = (name || "").trim();
+  const f = FONT_LOCAL.get(name);
+  if (!f || FONT_LOADED.has(name) || [...FONT_LOCAL.values()].some(o => o.family === name)) return false;
+  await fontAdd(name, await (await f.blob()).arrayBuffer());
+  return true;
+}
+async function fontAdd(name, data) {
+  const face = new FontFace(name, data);
+  await face.load();
+  document.fonts.add(face);
+  FONT_LOADED.add(name); FONT_FOUND.delete(name); GLYPHS.clear();
+}
+function graphemes(text) {
+  text = String(text || "").replace(/[\r\n\t]+/g, " ");
+  const out = window.Intl && Intl.Segmenter ? [...new Intl.Segmenter(undefined, {granularity: "grapheme"}).segment(text)].map(s => s.segment) : Array.from(text);
+  return out.slice(0, 20000);
+}
+// closed outlines of where v >= thr, v a w x h grid of samples; points in sample coordinates
+function marchingSquares(v, w, hh, thr) {
+  const pts = new Map(), nb = new Map();
+  const link = (a, b) => { for (const [p, q] of [[a, b], [b, a]]) { const l = nb.get(p); if (l) l.push(q); else nb.set(p, [q]); } };
+  const cut = (x0, y0, x1, y1) => { const a = v[y0 * w + x0], t = (thr - a) / (v[y1 * w + x1] - a); return [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]; };
+  for (let y = 0; y < hh - 1; y++) for (let x = 0; x < w - 1; x++) {
+    const a = v[y * w + x] >= thr, b = v[y * w + x + 1] >= thr, c = v[(y + 1) * w + x + 1] >= thr, d = v[(y + 1) * w + x] >= thr;
+    const k = (a ? 1 : 0) | (b ? 2 : 0) | (c ? 4 : 0) | (d ? 8 : 0);
+    if (k === 0 || k === 15) continue;
+    const T = 2 * (y * w + x), R = 2 * (y * w + x + 1) + 1, B = 2 * ((y + 1) * w + x), Lf = 2 * (y * w + x) + 1;   // the cell's four edges
+    if (a !== b && !pts.has(T)) pts.set(T, cut(x, y, x + 1, y));
+    if (b !== c && !pts.has(R)) pts.set(R, cut(x + 1, y, x + 1, y + 1));
+    if (d !== c && !pts.has(B)) pts.set(B, cut(x, y + 1, x + 1, y + 1));
+    if (a !== d && !pts.has(Lf)) pts.set(Lf, cut(x, y, x, y + 1));
+    if (k === 1 || k === 14) link(Lf, T);
+    else if (k === 2 || k === 13) link(T, R);
+    else if (k === 4 || k === 11) link(R, B);
+    else if (k === 8 || k === 7) link(B, Lf);
+    else if (k === 3 || k === 12) link(Lf, R);
+    else if (k === 6 || k === 9) link(T, B);
+    else {                                           // two opposite corners in: the middle decides which pair joins
+      const mid = (v[y * w + x] + v[y * w + x + 1] + v[(y + 1) * w + x + 1] + v[(y + 1) * w + x]) / 4 >= thr;
+      if ((k === 5) === mid) { link(T, R); link(B, Lf); } else { link(Lf, T); link(R, B); }
+    }
+  }
+  const loops = [], seen = new Set();
+  for (const start of nb.keys()) {
+    if (seen.has(start)) continue;
+    const loop = [];
+    let prev = -1, cur = start;
+    while (cur !== undefined && !seen.has(cur)) {
+      seen.add(cur); loop.push(pts.get(cur));
+      const n = nb.get(cur), next = n[0] !== prev ? n[0] : n[1];
+      prev = cur; cur = next;
+    }
+    if (loop.length >= 3) loops.push(loop);
+  }
+  return loops;
+}
+function simplifyOpen(pts, tol) {                    // Douglas-Peucker, ends kept
+  const keep = new Uint8Array(pts.length), st = [[0, pts.length - 1]];
+  keep[0] = keep[pts.length - 1] = 1;
+  while (st.length) {
+    const [a, b] = st.pop();
+    if (b - a < 2) continue;
+    const ax = pts[a][0], ay = pts[a][1], dx = pts[b][0] - ax, dy = pts[b][1] - ay, l2 = dx * dx + dy * dy;
+    let md = -1, mi = -1;
+    for (let i = a + 1; i < b; i++) {
+      const px = pts[i][0] - ax, py = pts[i][1] - ay, t = l2 < 1e-12 ? 0 : Math.max(0, Math.min(1, (px * dx + py * dy) / l2));
+      const d = (px - t * dx) ** 2 + (py - t * dy) ** 2;
+      if (d > md) { md = d; mi = i; }
+    }
+    if (md > tol * tol) { keep[mi] = 1; st.push([a, mi], [mi, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+function simplifyLoop(loop, tol) {                   // a closed outline: in two halves, split at its two far ends
+  let k = 0, md = -1;
+  for (let i = 1; i < loop.length; i++) { const d = (loop[i][0] - loop[0][0]) ** 2 + (loop[i][1] - loop[0][1]) ** 2; if (d > md) { md = d; k = i; } }
+  return [...simplifyOpen(loop.slice(0, k + 1), tol).slice(0, -1), ...simplifyOpen([...loop.slice(k), loop[0]], tol).slice(0, -1)];
+}
+function traceGlyph(ch, font) {
+  let ctx = fontCtx();
+  ctx.font = font;
+  const m = ctx.measureText(ch), pad = 4, out = {a: Math.round(m.width / GPX * 1000), p: []};
+  const l = Math.ceil(Math.max(0, m.actualBoundingBoxLeft || 0)) + pad, r = Math.ceil(Math.max(0, m.actualBoundingBoxRight || 0)) + pad;
+  const up = Math.ceil(Math.max(0, m.actualBoundingBoxAscent || 0)) + pad, dn = Math.ceil(Math.max(0, m.actualBoundingBoxDescent || 0)) + pad;
+  const w = l + r, hh = up + dn;
+  if (w <= 2 * pad || hh <= 2 * pad || w * hh > 6e6) return out;       // nothing to draw (a space)
+  ctx.canvas.width = w; ctx.canvas.height = hh;
+  ctx = fontCtx();
+  ctx.font = font; ctx.textBaseline = "alphabetic"; ctx.fillStyle = "#000";
+  ctx.fillText(ch, l, up);
+  const d = ctx.getImageData(0, 0, w, hh).data, v = new Float32Array(w * hh);
+  for (let i = 0; i < w * hh; i++) v[i] = d[4 * i + 3] / 255;
+  for (const loop of marchingSquares(v, w, hh, 0.5)) {
+    const s = simplifyLoop(loop, 0.3);
+    const xs = s.map(q => q[0]), ys = s.map(q => q[1]);
+    if (s.length < 3 || (Math.max(...xs) - Math.min(...xs) < 1.5 && Math.max(...ys) - Math.min(...ys) < 1.5)) continue;   // a speck
+    out.p.push(s.flatMap(([x, y]) => [Math.round((x + 0.5 - l) / GPX * 1000), Math.round((y + 0.5 - up) / GPX * 1000)]));
+  }
+  return out;
+}
+function glyphsFor(L) {
+  if (L.cSaved && L.cSaved.key === glyphKey(L) && !fontFound(L.cFont)) return {glyphs: L.cSaved.glyphs, seq: L.cSaved.seq};
+  const font = fontSpec(L), at = new Map(), glyphs = [], seq = [];
+  for (const ch of graphemes(L.cText)) {
+    if (!at.has(ch)) {
+      at.set(ch, glyphs.length);
+      const k = font + "\n" + ch;
+      if (!GLYPHS.has(k)) GLYPHS.set(k, traceGlyph(ch, font));
+      glyphs.push({c: ch, ...GLYPHS.get(k)});
+    }
+    seq.push(at.get(ch));
+  }
+  return {glyphs, seq};
+}
+function charRows(L) {
+  const rows = [];
+  const ta = h("textarea", {rows: 3, class: "field", style: "width:100%;box-sizing:border-box;resize:vertical;font:inherit", placeholder: "the characters to fill the picture with"});
+  ta.value = L.cText || "";
+  ta.oninput = () => { L.cText = ta.value; renderSoon(500); };
+  rows.push(h("div", {class: "row wide"}, h("label", {title: "any characters: they are set in rows across the page and start again from the first when they run out"}, "Characters"), ta));
+  const note = h("div", {class: "hint"});
+  const say = () => {
+    const n = (L.cFont || "").trim();
+    note.textContent = !n || fontFound(n) ? "" : (L.cSaved && L.cSaved.key === glyphKey(L)
+      ? `"${n}" is not on this computer: the outlines saved in the recipe are drawn.` : `No font called "${n}" on this computer: the default one is drawn.`);
+    note.style.display = note.textContent ? "" : "none";
+  };
+  const fi = h("input", {type: "text", class: "field", value: L.cFont || "", placeholder: "sans-serif", list: "fontnames", title: "the name of any font on this computer"});
+  fontList();
+  const pick = async () => {
+    L.cFont = fi.value;
+    try { await fontEnsure(fi.value); } catch (e) { console.warn(e); }
+    say(); renderSoon(300);
+  };
+  fi.oninput = pick;
+  rows.push(h("div", {class: "row fieldrow"}, h("label", {title: "type or pick the name of a font installed on this computer"}, "Font"), fi, h("span")));
+  const out = h("span", {class: "hint", style: "margin:0"});
+  const btns = [];
+  if (window.queryLocalFonts) btns.push(h("button", {title: "ask the browser for every font on this computer, so they can all be picked in the Font box", onclick: async () => {
+    try { const n = await fontsFromComputer(); out.textContent = n ? `${n} font families listed: pick one in the Font box` : "the browser gave no fonts (permission refused?)"; }
+    catch (e) { out.textContent = "this page may not list the fonts here: type the font's name, or load its file"; }
+  }}, "List my fonts"));
+  const ff = h("input", {type: "file", accept: ".ttf,.otf,.ttc,.woff,.woff2", style: "display:none"});
+  ff.onchange = async () => {
+    const f = ff.files[0];
+    if (!f) return;
+    const name = f.name.replace(/\.[^.]+$/, "");
+    try { await fontAdd(name, await f.arrayBuffer()); L.cFont = name; build(); renderSoon(10); }
+    catch (e) { out.textContent = "that file could not be read as a font"; }
+  };
+  btns.push(h("button", {title: "use a font file (.ttf, .otf, .woff): for a font that is not installed, or in a browser that hides installed fonts", onclick: () => ff.click()}, "Font file…"), ff);
+  rows.push(h("div", {class: "row wide"}, h("label", {}, ""), h("span", {style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center"}, ...btns, out)), note);
+  say();
+  const cb = (key, label, title) => {
+    const c = h("input", {type: "checkbox", checked: !!L[key]});
+    c.onchange = () => { L[key] = c.checked; say(); renderSoon(10); };
+    return h("label", {title, style: "display:inline-flex;gap:4px;align-items:center;margin-right:10px"}, c, label);
+  };
+  rows.push(h("div", {class: "row wide"}, h("label", {}, "Style"), h("span", {}, cb("cBold", "bold", "the font's bold, or a thickened regular when it has none"),
+    cb("cItalic", "italic", "the font's italic, or a slanted regular when it has none"), cb("cMono", "fixed width", "every character gets the same cell, like a typewriter: the columns line up"))));
+  const dr = h("select", {}, ...[["outline", "outlines"], ["both", "outlines + fill lines"], ["fill", "fill lines only"]]
+    .map(([v, t]) => h("option", {value: v, selected: (L.cDraw || "outline") === v}, t)));
+  dr.onchange = () => { L.cDraw = dr.value; build(); renderSoon(10); };
+  rows.push(h("div", {class: "row wide"}, h("label", {title: "outlines: the edge of every character. Fill lines: straight lines across the inside, for solid characters"}, "Draw"), dr));
+  return rows;
+}
+
 function laserRows(L) {
   const rows = [];
   const dth = h("select", {}, ...[["none", "none: power follows the tone"], ["ordered", "ordered (Bayer grid)"],
@@ -1348,7 +1597,14 @@ function layerSection(L, i) {
     h("span", {class: "toggle"}, ti, h("span", {class: "hint", style: "margin:0"}, "light ↔ dark, this layer only"))));
   body.push(group("Image adjust (this layer only)", L.uid + ".adj", TONEADJ.map(k => paramRow(L, k)),
     false, adj ? `· ${adj} changed` : "· contrast, brightness, gamma, blur"));
+  if (st.chars) body.push(...charRows(L));
   for (const k of st.params) body.push(paramRow(L, k));
+  if (st.chars) {
+    if ((L.cDraw || "outline") !== "outline") body.push(paramRow(L, "cfill"));
+    if (S.machine === "laser") body.push(paramRow(L, "csteps"),
+      h("div", {class: "hint"}, "Each character burns at one power: the tone under it, rounded to this many steps from Lights to Darks power. In the LightBurn project every step is a layer of its own. Lights power 0 leaves the lightest step unburnt."));
+    else body.push(h("div", {class: "hint"}, "Pen: a character is drawn wherever the tone is above 'Blank below'. On the laser the tone also sets each character's power."));
+  }
   if (st.mode) {
     const m = h("select", {}, h("option", {value: "contour", selected: L.mode === "contour"}, "along contours"),
                               h("option", {value: "gradient", selected: L.mode === "gradient"}, "across (gradient)"));

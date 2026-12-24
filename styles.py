@@ -127,6 +127,22 @@ contours    topographic contour lines of a height field
     shade      true: tone decides how many levels show (darker = more lines)
     gamma, cutoff (no lines where tone is below cutoff; default 0)
 
+chars       rows of characters that fill the page; the text repeats until the page is full.
+            On the laser each character burns at one power, taken from the tone under it
+    text       the characters (the page also sends `glyphs` + `seq`: their outlines, traced
+               from the chosen font in the browser, and their order; without them a
+               built-in font is used)
+    size       character height (em) in mm (default 4)
+    leading    row pitch as a multiple of size (default 1)
+    tracking   extra gap between characters as a multiple of size (default 0)
+    angle      direction of the rows, degrees (default 0)
+    mono       true: every character gets the same cell width
+    draw       "outline" (default), "both" (outline + fill lines) or "fill"
+    fill_sep   mm between the fill lines inside a character (default 0.3)
+    steps      number of tone steps on the laser (default 6): each is one power, and one
+               LightBurn layer in the exported project
+    cutoff     no character where the tone is below this (default 0.05)
+
 every layer, before the style: its own copy of the tone
     t_contrast, t_brightness, t_gamma   (defaults 1, 0, 1)
     t_blur     mm (default 0; outline 0.5)
@@ -142,7 +158,7 @@ import numpy as np
 
 from engine import streamlines
 from fields import Scalar
-from paths import turnaround
+from paths import simplify, turnaround
 
 
 def _joiner(sep, ok, k=1.8):
@@ -1058,15 +1074,150 @@ def paths(F, L):
     return [{"lines": lines, "join_ok": None, "join_dist": 0.0}]
 
 
+def _pil_glyphs(text, px=96):
+    """glyph outlines from Pillow's built-in font, for a recipe that carries none (the page
+    sends its own, traced from any installed font). Same form as the page's: per character
+    {"c", "a": advance, "p": [flat x, y, ...]} in 1/1000 em, y down from the baseline."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        from skimage import measure
+        font = ImageFont.load_default(size=px)
+    except Exception:
+        return [], []
+    glyphs, seq, at = [], [], {}
+    x0, y0 = 4 + int(px * 0.3), 4 + int(px * 1.1)
+    for ch in text.replace("\n", " "):
+        if ch not in at:
+            at[ch] = len(glyphs)
+            im = Image.new("L", (int(px * 1.8) + 8, int(px * 1.6) + 8), 0)
+            ImageDraw.Draw(im).text((x0, y0), ch, font=font, fill=255, anchor="ls")
+            loops = []
+            for c in measure.find_contours(np.asarray(im, float) / 255.0, 0.5):
+                c = measure.approximate_polygon(c, 0.12)
+                if len(c) >= 4:
+                    q = np.column_stack([c[:-1, 1] + 0.5 - x0, c[:-1, 0] + 0.5 - y0]) / px * 1000
+                    loops.append([round(float(v)) for v in q.ravel()])
+            glyphs.append({"c": ch, "a": round(font.getlength(ch) / px * 1000), "p": loops})
+        seq.append(at[ch])
+    return glyphs, seq
+
+
+def _glyph_fill(loops, sp):
+    """horizontal lines `sp` apart inside a character's outlines (even-odd), in em"""
+    S = np.vstack([np.hstack([p, np.roll(p, -1, axis=0)]) for p in loops])
+    x0, y0, x1, y1 = S.T
+    out, flip = [], False
+    for y in np.arange(min(y0.min(), y1.min()) + sp / 2, max(y0.max(), y1.max()), sp):
+        m = (y0 <= y) != (y1 <= y)
+        xs = np.sort(x0[m] + (y - y0[m]) * (x1[m] - x0[m]) / (y1[m] - y0[m]))
+        row = [np.array([[xs[i], y], [xs[i + 1], y]]) for i in range(0, len(xs) - 1, 2) if xs[i + 1] - xs[i] > 1e-4]
+        out += [r[::-1] for r in row[::-1]] if flip else row
+        flip = not flip
+    return out
+
+
+def chars(F, L):
+    """rows of characters over the whole page, the text repeated until it is full. Each
+    character takes the tone under it, rounded to one of `steps` levels; the characters of a
+    level come back as one group with that "level", which the laser burns at one power."""
+    W, H = F.g.W, F.g.H
+    none = [{"lines": [], "join_ok": None, "join_dist": 0.0}]
+    raw, seq = L.get("glyphs"), L.get("seq")
+    if not raw or not seq:
+        raw, seq = _pil_glyphs(str(L.get("text") or "hatchlab "))
+    size = max(0.3, float(L.get("size", 4)))
+    draw = L.get("draw", "outline")
+    fsp = max(0.04, float(L.get("fill_sep", 0.3))) / size
+    tol = float(L.get("simplify", DEFAULT_CLEANUP["chars"]["simplify"])) / size
+    G = []
+    for g in raw:
+        loops = [np.asarray(p, float).reshape(-1, 2) / 1000.0 for p in g.get("p", [])]
+        loops = [p for p in loops if len(p) >= 3]
+        lines = [] if draw == "fill" else [np.vstack([p, p[:1]]) for p in loops]
+        if loops and draw in ("fill", "both"):
+            lines += _glyph_fill(loops, fsp)
+        lines = [simplify(ln, tol) for ln in lines]      # once per character, not once per copy of it on the page
+        G.append((float(g.get("a", 0)) / 1000.0, loops, lines))
+    seq = np.array([int(i) for i in seq if 0 <= int(i) < len(G)], dtype=int)
+    ink = np.array([bool(g[2]) for g in G])
+    if not len(seq) or not ink[seq].any():
+        return none
+    adv = np.array([g[0] for g in G])
+    lo = np.array([np.min(np.vstack(g[1]), axis=0) if g[1] else (0.0, 0.0) for g in G])
+    hi = np.array([np.max(np.vstack(g[1]), axis=0) if g[1] else (0.0, 0.0) for g in G])
+    shift = np.zeros(len(G))
+    if L.get("mono"):                                    # one cell width, the character centred in it
+        cell = float(adv[ink].max())
+        shift, adv = (cell - adv) / 2, np.full(len(G), cell)
+    asc = float(-lo[ink, 1].min())                       # the tallest character touches the top of its row
+    lead = max(0.2, float(L.get("leading", 1.0))) * size
+    step = np.maximum(adv * size + float(L.get("tracking", 0.0)) * size, 0.05 * size)
+    a = math.radians(float(L.get("angle", 0)))
+    d, n = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+    corners = np.array([[0, 0], [W, 0], [0, H], [W, H]], float)
+    tn, td = corners @ n, corners @ d
+    span = float(td.max() - td.min())
+    GI, U, V, ptr = [], [], [], 0
+    m = int(span / float(step[seq].mean())) + 8
+    for v in np.arange(tn.min() + asc * size, tn.max() + lead, lead):
+        while True:                                      # the next characters of the text, enough to pass the end of the row
+            gi = seq[(ptr + np.arange(m)) % len(seq)]
+            x = np.concatenate([[0.0], np.cumsum(step[gi])[:-1]])
+            end = x + adv[gi] * size
+            if end[-1] > span or m > 200000:
+                break
+            m *= 2
+        k = int(np.argmax(end > span + 1e-9)) if end[-1] > span + 1e-9 else len(gi)
+        if k == 0:
+            break
+        gi, x = gi[:k], x[:k]
+        if k > 1:                                        # spread the leftover so the row ends on the edge
+            x = x + (span - end[k - 1]) * np.arange(k) / (k - 1)
+        GI.append(gi)
+        U.append(td.min() + x + shift[gi] * size)
+        V.append(np.full(k, v))
+        ptr = (ptr + k) % len(seq)
+    if not GI:
+        return none
+    GI, U, V = np.concatenate(GI), np.concatenate(U), np.concatenate(V)
+    at = lambda gx, gy: (U + size * gx)[:, None] * d + (V + size * gy)[:, None] * n       # em offsets from each character's origin -> page
+    keep = ink[GI]
+    for cx, cy in ((lo[GI, 0], lo[GI, 1]), (hi[GI, 0], lo[GI, 1]), (lo[GI, 0], hi[GI, 1]), (hi[GI, 0], hi[GI, 1])):
+        P = at(cx, cy)                                   # whole characters only: every corner on the page
+        keep &= (P[:, 0] >= -1e-6) & (P[:, 0] <= W + 1e-6) & (P[:, 1] >= -1e-6) & (P[:, 1] <= H + 1e-6)
+    tone = F.scalar(L.get("tone", "tone"))
+    mx, my = (lo[GI, 0] + hi[GI, 0]) / 2, (lo[GI, 1] + hi[GI, 1]) / 2
+    qx, qy = (hi[GI, 0] - lo[GI, 0]) / 4, (hi[GI, 1] - lo[GI, 1]) / 4
+    t = np.zeros(len(GI))
+    for sx, sy in ((0, 0), (-1, -1), (1, -1), (-1, 1), (1, 1)):       # the tone under the character: its middle and four points around
+        P = at(mx + sx * qx, my + sy * qy)
+        t += np.clip(tone.at_many(np.clip(P[:, 0], 0, W), np.clip(P[:, 1], 0, H)), 0, 1)
+    t /= 5
+    keep &= t >= float(L.get("cutoff", 0.05))
+    steps = max(2, int(L.get("steps", 6)))
+    lv = np.rint(t * (steps - 1)).astype(int)
+    org = at(np.zeros(len(GI)), np.zeros(len(GI)))
+    groups = []
+    for k in range(steps):
+        lines = []
+        for g in np.unique(GI[keep & (lv == k)]):
+            O = org[keep & (lv == k) & (GI == g)]
+            for ln in G[g][2]:
+                lines += list(O[:, None, :] + size * (ln[None, :, 0, None] * d + ln[None, :, 1, None] * n))
+        if lines:
+            groups.append({"lines": lines, "join_ok": None, "join_dist": 0.0, "level": k / (steps - 1), "simplified": True})
+    return groups or none
+
+
 STYLES = {"crosshatch": crosshatch, "spacing": spacing, "flow": flow, "wave": wave,
           "intaglio": intaglio, "hilbert": hilbert, "reaction": reaction,
           "voronoi": voronoi, "stochastic": stochastic, "flowfield": flowfield, "truchet": truchet,
-          "spiral": spiral, "contours": contours, "scan": scan, "paths": paths,
+          "spiral": spiral, "contours": contours, "scan": scan, "paths": paths, "chars": chars,
           "outline": outline, "perimeters": perimeters}
 
 DEFAULT_CLEANUP = {"outline": {"smooth": 0.3, "min_len": 2.0}, "perimeters": {"smooth": 0.2, "min_len": 1.5}, "reaction": {"smooth": 0.3, "min_len": 1.0},
                    "voronoi": {"simplify": 0.0}, "stochastic": {"simplify": 0.02},
-                   "contours": {"smooth": 0.3, "min_len": 1.0}}
+                   "contours": {"smooth": 0.3, "min_len": 1.0}, "chars": {"simplify": 0.02}}
 DEFAULT_TONE = {"outline": {"t_blur": 0.5}}
 
 

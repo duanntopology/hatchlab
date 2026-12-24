@@ -85,6 +85,7 @@ Open http://127.0.0.1:8765.
 | `spiral` | one Archimedean spiral or concentric rings from any centre; tone as wiggle size, or as breaks in light areas | `shape`, `mode`, `pitch`, `amp`, `freq`, `phase_jitter` (breaks radial moire; ~0.5), `cx`, `cy`, `turn`, `gamma`, `cutoff`, `seed` |
 | `contours` | topographic contour lines of a height field (the image itself, noise terrain, any field); optional index contours; `shade` lets tone pick how many levels show | `height`, `n_levels`, `h_blur`, `bold_every`, `shade`, `gamma`, `cutoff` |
 | `outline` | contour lines on their own layer: `levels` mode traces where tone crosses each level; `edges` mode draws sketch lines at local contrast | `mode`, `levels`, `contrast`, `brightness`, `gamma`, `blur`, `detail`, `strength` |
+| `chars` | rows of characters that fill the picture, in any font on the computer; the text starts again when it runs out. On the laser each character burns at one power, from the tone under it | `text`, `font`, `bold`, `italic`, `size`, `leading`, `tracking`, `angle`, `mono`, `draw` (outline/both/fill), `fill_sep`, `steps`, `cutoff` |
 
 **Clean-up, on every layer:** `smooth` (mm, Gaussian along each line; closed loops stay closed), `min_len` (mm, drops short fragments) and `simplify` (mm, Douglas-Peucker). Outline defaults are smooth 0.3 and min_len 2. Typical setup: outline on red layer 02 and hatch on black layer 00, with `recipes/outline_hatch.json` as the example.
 
@@ -146,6 +147,21 @@ along its length (`hatchlab.laser_power`), so any style can burn: darker tone = 
   (M8/M9). Preview shade = power (opacity, relative to the layer's strongest).
 - The **G-code** carries the ramp: S changes only when the power does, beam-off runs are G0.
   The SVG holds the lines only (LightBurn gives a layer one power).
+- **Characters** style (`chars`): type any characters and they fill the picture in rows, starting
+  again from the first when they run out. Each character burns at one power: the tone under it,
+  rounded to *Tone steps* levels from *Lights power* to *Darks power*. Because a character has a
+  single power, this is the one style whose tone survives in the **LightBurn project**: every step
+  is a LightBurn layer of its own ("chars 20%", "chars 30%", ...). The SVG colours the steps too
+  (ten colours at most). With a pen, a character is drawn wherever the tone is above *Blank below*.
+  - **Font:** type or pick the name of any font installed on the computer. *List my fonts* asks
+    the browser for all of them (Chrome and Edge; it asks permission first), including single
+    faces such as a condensed bold. *Font file…* loads a .ttf / .otf / .woff instead, for a font
+    that is not installed or a browser that hides installed fonts (Safari).
+  - The page traces each character's outline from the browser's own drawing of it and puts the
+    outlines in the recipe (`glyphs`, `seq`), so a saved recipe draws the same on a computer
+    without the font. A recipe written by hand needs only `text`: a built-in font is used.
+  - *Draw*: outlines, outlines + fill lines, or fill lines only (*Fill line spacing*).
+    *Fixed width* gives every character the same cell.
 - Run it on the laser's own LightBurn device ("GRBL"), laser module fitted, with LightBurn's
   Run GCode. Through pen_proxy every S becomes S0, so nothing burns there.
 - Test on scrap first: `recipes/laser_ramp.json` (100 × 20 mm, ten power steps).

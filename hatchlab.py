@@ -164,7 +164,16 @@ def run(recipe, base_dir, out_dir, log=print, cache=True):
             LT = dict(LT, tone=Scalar(grid, np.where(inside_r, t, 0.0)))
         style = STYLES[L["style"]]
         groups = style(F, LT)
-        strokes = []
+        laser = recipe.get("machine") == "laser"
+        # a style can give every group one tone level (characters). On the laser each group then
+        # burns at one power; anywhere else they are one group, so the path is planned as a whole
+        levelled = bool(groups) and all("level" in g for g in groups)
+        banded = (levelled and laser and not L.get("continuous") and L.get("power") in (None, "", "tone")
+                  and (L.get("dither") or "none") == "none")
+        if levelled and not banded and len(groups) > 1:
+            groups = [{"lines": [l for g in groups for l in g["lines"]], "join_ok": None, "join_dist": 0.0,
+                       "simplified": all(g.get("simplified") for g in groups)}]
+        strokes, band = [], []                    # band: the group each stroke came from
         dc = DEFAULT_CLEANUP.get(L["style"], {})
         sm = float(L.get("smooth", dc.get("smooth", 0.0)))
         ml = float(L.get("min_len", dc.get("min_len", 0.0)))
@@ -201,7 +210,8 @@ def run(recipe, base_dir, out_dir, log=print, cache=True):
             groups = [{"lines": [l for g in groups for l in g["lines"]], "join_ok": None,
                        "join_dist": mj if mj > 0 else 1e9}]
         joins = [] if L.get("continuous") else None        # the gaps a continuous line draws across
-        for g in groups:
+        for gk, g in enumerate(groups):
+            n0 = len(strokes)
             base = [smooth(np.asarray(l, dtype=float), sm) for l in g["lines"]]
             base = compose.clip(base, obj_mask)          # once, in the motif's own frame
             if L.get("continuous"):
@@ -212,7 +222,7 @@ def run(recipe, base_dir, out_dir, log=print, cache=True):
             for M in Ms:
                 lines = [compose.apply(M, l) for l in base] if len(Ms) > 1 else base
                 lines = compose.clip(lines, inside)
-                lines = [simplify(l, tol) for l in lines if len(l) >= 2 and length(l) >= ml]
+                lines = [l if g.get("simplified") else simplify(l, tol) for l in lines if len(l) >= 2 and length(l) >= ml]
                 ok = g["join_ok"]
                 if obj_pt is not None:                    # joins stay inside the object mask
                     ok = (lambda p, q, t, ok=ok: along(p, q, obj_pt) and (ok is None or ok(p, q, t)))
@@ -235,9 +245,12 @@ def run(recipe, base_dir, out_dir, log=print, cache=True):
                 if s:
                     cur = tuple(s[-1][-1])
                 strokes += s
-        laser = recipe.get("machine") == "laser"
+            band += [gk] * (len(strokes) - n0)
         if laser and L.get("edits"):                 # laser: cut before power is laid on (the edits are in the key)
+            before = strokes
             strokes = edits.apply(strokes, L["edits"])
+            if banded:
+                band = _band_after(strokes, before, band)
         power, feed, passes, jump = None, None, 1, None
         lspeed = L.get("speed", speed)
         if laser:
@@ -270,7 +283,24 @@ def run(recipe, base_dir, out_dir, log=print, cache=True):
             jm = jump_mask(strokes, joins) if joins and jp < 1 else None
             if jm is not None:
                 jump = []
-            strokes, power, feed = laser_power(strokes, pfun, step, res, ffun, jumps=jm, jump_scale=max(0.0, jp), out_j=jump)
+            if banded:                               # every group at the one power of its tone level
+                lv = np.clip([float(g["level"]) for g in groups], 0, 1)
+                pv = np.where(lv < off, 0.0, lo + (hi - lo) * lv)
+                src, strokes, power, feed, i = strokes, [], [], ([] if ffun else None), 0
+                while i < len(src):
+                    j = i
+                    while j + 1 < len(src) and band[j + 1] == band[i]:
+                        j += 1
+                    if pv[band[i]] > 0:              # a level with no power is not drawn at all
+                        s_, p_, f_ = laser_power(src[i:j + 1], lambda P, v=float(pv[band[i]]): np.full(len(P), v),
+                                                 step if ffun else 1e9, res if ffun else 0.0, ffun)
+                        strokes += s_
+                        power += p_
+                        if ffun:
+                            feed += f_
+                    i = j + 1
+            else:
+                strokes, power, feed = laser_power(strokes, pfun, step, res, ffun, jumps=jm, jump_scale=max(0.0, jp), out_j=jump)
             passes = max(1, int(L.get("passes", 1)))
         st = stats(strokes, draw_mm_min=lspeed if isinstance(lspeed, (int, float)) else speed,
                    travel_mm_min=travel, lift_s=0.0 if laser else 1.3)
@@ -292,7 +322,7 @@ def run(recipe, base_dir, out_dir, log=print, cache=True):
         colour = _layer_colour(L, k)
         layers.append({"name": name, "color": colour, "strokes": strokes, "stats": st,
                        "speed": lspeed, "power": power, "feed": feed, "passes": passes, "jump": jump,
-                       "jump_scale": (jp if laser and jump is not None else None),
+                       "jump_scale": (jp if laser and jump is not None else None), "banded": bool(banded),
                        "pen_z": float(L.get("pen_z", 0) or 0), "pen": _pen(L), "li": k})
         if key:
             if len(_LAYER_CACHE) > 48:
@@ -304,6 +334,22 @@ def run(recipe, base_dir, out_dir, log=print, cache=True):
         log(f"layer {name}: {st['strokes']} strokes ({'laser' if laser else 'pen'}), {st['draw_m']} m lines, "
             f"~{st['minutes']} min  [{time.time() - t0:.1f} s]")
     return grid, F, layers
+
+
+def _band_after(strokes, before, band):
+    """the group of each stroke once hand edits have cut and removed strokes: an edited stroke
+    keeps vertices of the stroke it came from, so it is found by position"""
+    if not strokes or not before:
+        return []
+    from scipy.spatial import cKDTree
+    tree = cKDTree(np.concatenate([np.asarray(b, float) for b in before]))
+    lab = np.repeat(np.asarray(band, dtype=int), [len(b) for b in before])
+    out = []
+    for s in strokes:
+        dist, i = tree.query(np.asarray(s, float))
+        own = lab[i[dist < 1e-6]] if (dist < 1e-6).any() else lab[i]
+        out.append(int(np.bincount(own).argmax()))
+    return out
 
 
 def jump_mask(strokes, joins, eps=1e-6):
@@ -532,6 +578,44 @@ def lb_slots(layers):
     return slots
 
 
+def _bands(L):
+    """a layer whose strokes each burn at one power (the characters style): the powers (0..1,
+    weakest first) and the band of every stroke, -1 where the beam is off. None for any other
+    layer, and for one that has a single power anyway."""
+    if not L.get("banded") or L.get("power") is None:
+        return None
+    pw = [round(float(np.max(p)), 4) if len(p) else 0.0 for p in L["power"]]
+    levels = sorted({p for p in pw if p > 0})
+    if len(levels) < 2:
+        return None
+    at = {p: k for k, p in enumerate(levels)}
+    return levels, [at.get(p, -1) for p in pw]
+
+
+def band_colours(layers):
+    """for the exported SVG: per layer None, or a colour for each of its power bands (see
+    _bands), so LightBurn sorts the bands into layers of their own. The strongest band keeps
+    the layer's colour; the others take LightBurn colours no layer uses, while there are any."""
+    own = lb_slots(layers)
+    used = {s for s in own if s is not None}
+    out = []
+    for L, s, col in zip(layers, own, export_colours(layers)):
+        bd = _bands(L)
+        if not bd or s is None:
+            out.append(None)
+            continue
+        cols = [col] * len(bd[0])
+        for k in range(len(cols) - 2, -1, -1):
+            free = next((i for i in range(len(LB_COLOURS)) if i not in used), None)
+            if free is None:
+                cols[k] = cols[k + 1]
+            else:
+                used.add(free)
+                cols[k] = LB_COLOURS[free]
+        out.append(cols)
+    return out
+
+
 def export_colours(layers):
     """stroke colour per layer for the SVG another program opens: LightBurn sorts an SVG into
     layers by colour, so each layer gets the colour of its own LightBurn layer (see lb_slots)."""
@@ -547,10 +631,21 @@ def svg_text(W, H, layers, pen_mm, fit=None, whole=False):
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}mm" height="{H}mm" '
            f'viewBox="0 0 {W} {H}">']
     fit_of = {id(L): k for k, L in enumerate(layers)}
+    bcols = {}
     if whole:
+        bcols = {k: c for k, c in enumerate(band_colours(layers)) if c}
         layers = [dict(L, color=c) for L, c in zip(layers, export_colours(layers))]
         fit_of = {id(L): k for k, L in enumerate(layers)}
     for L in layers:
+        if L.get("power") is not None and whole and fit_of[id(L)] in bcols:      # one group, and colour, per power
+            levels, which = _bands(L)
+            for b, col in enumerate(bcols[fit_of[id(L)]]):
+                out.append(f'<g id="{L["name"]} {100 * levels[b]:.3g}%" fill="none" stroke="{col}" stroke-width="{pen_mm}" '
+                           f'stroke-linecap="butt" stroke-linejoin="round">')
+                out += ['<path d="M' + " L".join(f"{x:.2f} {y:.2f}" for x, y in s) + '"/>'
+                        for s, w in zip(L["strokes"], which) if w == b and len(s) >= 2]
+                out.append("</g>")
+            continue
         if L.get("power") is not None and whole:
             out.append(f'<g id="{L["name"]}" fill="none" stroke="{L["color"]}" stroke-width="{pen_mm}" '
                        f'stroke-linecap="butt" stroke-linejoin="round">')
@@ -677,17 +772,23 @@ def lbrn_text(W, H, layers, origin=(0, 0), title=""):
     One LightBurn layer per hatchlab layer (lb_slots), with the layer's speed, even when two
     layers have the same colour. A pen layer gets the power that
     pen_proxy reads as its pen height (and its changer pen); a laser layer gets its strongest
-    power: LightBurn gives a layer one power, so a power ramp is only in the G-code. The
+    power: LightBurn gives a layer one power, so a power ramp is only in the G-code. A layer
+    whose strokes each have one power (characters, see _bands) is the exception: it gets a
+    LightBurn layer for every power, the weaker ones on layers nothing else uses. The
     low-power jumps of a continuous laser line go on a layer of their own ("<name> jumps")
     with their power, so LightBurn burns them fainter too."""
     ox, oy = float(origin[0]), float(origin[1])
     esc = lambda s: str(s).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
-    slots, cuts, shapes, jumps_note = {}, [], [], False
+    slots, cuts, shapes, jumps_note, bands_note = {}, [], [], False, 0
     own = lb_slots(layers)
     used = {s for s in own if s is not None}
+    path = lambda s, slot: (f'            <Shape Type="Path" CutIndex="{slot}">\n                <XForm>1 0 0 1 0 0</XForm>\n'
+                            f'                <VertList>{"".join(f"V{ox + x:.3f} {oy + H - y:.3f}c0x1c1x1" for x, y in s)}</VertList>\n'
+                            f'                <PrimList>{"".join(f"L{i} {i + 1}" for i in range(len(s) - 1))}</PrimList>\n            </Shape>\n')
     for li, (L, want) in enumerate(zip(layers, own)):
         if want is None:
             continue
+        bd = _bands(L)
         if want not in slots.values():
             slots[li] = want
             try:
@@ -701,13 +802,36 @@ def lbrn_text(W, H, layers, origin=(0, 0), title=""):
                 if L.get("pen"):                    # pen_changer reads the digit after the point as the pen
                     power = min(90, int(power)) + int(L["pen"]) / 10.0
             passes = max(1, int(L.get("passes", 1) or 1))
-            cuts.append(f'    <CutSetting type="Cut">\n        <index Value="{want}"/>\n        <name Value="{esc(L["name"])}"/>\n'
+            cuts.append(f'    <CutSetting type="Cut">\n        <index Value="{want}"/>\n        <name Value="{esc(L["name"])}{f" {power:.3g}%" if bd else ""}"/>\n'
                         f'        <minPower Value="{power:.4g}"/>\n        <maxPower Value="{power:.4g}"/>\n        <maxPower2 Value="20"/>\n'
                         f'        <speed Value="{speed:.4g}"/>\n'
                         + (f'        <numPasses Value="{passes}"/>\n' if passes > 1 else "")
                         + f'        <priority Value="{len(cuts)}"/>\n    </CutSetting>\n')
         else:                                           # out of LightBurn layers: shares an earlier layer's
             slots[li] = want
+        if bd:                                          # one power per stroke: a LightBurn layer for every power
+            levels, which = bd
+            try:
+                speed = float(L.get("speed")) / 60.0
+            except (TypeError, ValueError):
+                speed = 2000 / 60.0
+            passes = max(1, int(L.get("passes", 1) or 1))
+            bslot = {len(levels) - 1: slots[li]}        # the strongest is on the layer's own
+            for b in range(len(levels) - 2, -1, -1):
+                free = next((i for i in range(LB_FRAME) if i not in used), None)
+                if free is None:                        # none left: with the next stronger one
+                    bslot[b] = bslot[b + 1]
+                    continue
+                used.add(free)
+                bslot[b] = free
+                cuts.append(f'    <CutSetting type="Cut">\n        <index Value="{free}"/>\n        <name Value="{esc(L["name"])} {100 * levels[b]:.3g}%"/>\n'
+                            f'        <minPower Value="{100 * levels[b]:.4g}"/>\n        <maxPower Value="{100 * levels[b]:.4g}"/>\n        <maxPower2 Value="20"/>\n'
+                            f'        <speed Value="{speed:.4g}"/>\n'
+                            + (f'        <numPasses Value="{passes}"/>\n' if passes > 1 else "")
+                            + f'        <priority Value="{len(cuts)}"/>\n    </CutSetting>\n')
+            bands_note = max(bands_note, len(set(bslot.values())))
+            shapes += [path(s, bslot[w]) for s, w in zip(L["strokes"], which) if w >= 0 and len(s) >= 2]
+            continue
         runs = list(_lb_runs(L, jumps=True))
         free = next((i for i in range(LB_FRAME) if i not in used), None)
         if any(j for _, j in runs) and free is None:    # no LightBurn layer left for them: with their line
@@ -730,16 +854,13 @@ def lbrn_text(W, H, layers, origin=(0, 0), title=""):
                         + (f'        <numPasses Value="{jpass}"/>\n' if jpass > 1 else "")
                         + f'        <priority Value="{len(cuts)}"/>\n    </CutSetting>\n')
         for s, is_jump in runs:
-            slot = slots[(li, "jumps")] if is_jump else slots[li]
-            verts = "".join(f"V{ox + x:.3f} {oy + H - y:.3f}c0x1c1x1" for x, y in s)
-            prims = "".join(f"L{i} {i + 1}" for i in range(len(s) - 1))
-            shapes.append(f'            <Shape Type="Path" CutIndex="{slot}">\n                <XForm>1 0 0 1 0 0</XForm>\n'
-                          f'                <VertList>{verts}</VertList>\n                <PrimList>{prims}</PrimList>\n            </Shape>\n')
+            shapes.append(path(s, slots[(li, "jumps")] if is_jump else slots[li]))
     b = bounds(layers)
     drawn = f"drawing {b[2] - b[0]:.1f} x {b[3] - b[1]:.1f} mm, " if b else ""
     note = f"hatchlab{' ' + title if title else ''}: page {W:g} x {H:g} mm, {drawn}page front-left corner at X{ox:g} Y{oy:g}. " \
            f"The page frame is on layer {LB_FRAME:02d} with its output off. Strokes are in hatchlab's order." \
-           + (" The jumps of the continuous line are on their own layer at their lower power." if jumps_note else "")
+           + (" The jumps of the continuous line are on their own layer at their lower power." if jumps_note else "") \
+           + (f" The characters' tone steps are on {bands_note} layers, one power each." if bands_note else "")
     frame = (f'    <CutSetting type="Cut">\n        <index Value="{LB_FRAME}"/>\n        <name Value="Page {W:g} x {H:g}"/>\n'
              f'        <maxPower Value="0"/>\n        <maxPower2 Value="0"/>\n        <speed Value="100"/>\n'
              f'        <priority Value="{len(cuts)}"/>\n        <doOutput Value="0"/>\n    </CutSetting>\n')
