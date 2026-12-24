@@ -127,11 +127,11 @@ A field that is the distance from an object's outline: 1 at the outline, falling
 - **G-code:** Laser panel → **Run GCode** with `out/<name>.gcode`. Absolute machine coordinates, with `gcode.origin_mm` as the drawing's bottom-left corner. After a proxy restart, 0,0 is wherever the head was.
 
 ## As a picture (bitmap), and a whole folder at once (`batch.py`)
-**Export → Export bitmap** saves the drawing as a picture, `out/<name>_bitmap.png`, with the lines at their real width.
+**Export → Export bitmap** saves the drawing as a picture, `out/<picture>_<name>_bitmap.png`, with the lines at their real width. The file is named after the tone picture, then the project (`portrait.jpg` in a project called `spiral` gives `portrait_spiral_bitmap.png`; a project still called `untitled` adds nothing, and without a tone picture it is the project name alone).
 - **Bitmap width (px):** the height follows the page. The file carries the resolution that makes it the page's real size.
-- **Picture under the lines (underlay):** the tone picture, faded, behind the lines (`out/<name>_bitmap_underlay.png`). **Underlay strength** sets how dark it is. A photo is read again at the bitmap's own resolution, so it is as sharp as the lines; it has the tone adjustments (gamma, contrast, brightness, blur) the lines were made from.
+- **Picture under the lines (underlay):** the tone picture, faded, behind the lines (`…_bitmap_underlay.png`). **Underlay strength** sets how dark it is. A photo is read again at the bitmap's own resolution, so it is as sharp as the lines; it has the tone adjustments (gamma, contrast, brightness, blur) the lines were made from.
 - **Layer colours:** lines in their layer colours instead of black.
-- **Transparent background:** no white behind the lines, to put over anything (`out/<name>_bitmap_transparent.png`; PNG only, no underlay).
+- **Transparent background:** no white behind the lines, to put over anything (`…_bitmap_transparent.png`; PNG only, no underlay).
 - **Format:** PNG or JPEG.
 - On the laser, each line is as dark as it burns: the strongest burn is as dark as a pen line.
 

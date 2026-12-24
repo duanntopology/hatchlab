@@ -211,10 +211,26 @@ def export(recipe, name, lb_origin=None):
             "recipe": base + "_recipe.json", "total": res["total"], "lb_origin": list(lbo)}
 
 
+def picture_name(recipe):
+    """the name of the recipe's tone picture, without its folder, its ending or the time an upload is
+    stored under (uploads/<time>_<name>); None when the tone is not a picture"""
+    spec = (recipe.get("fields") or {}).get("tone")
+    if not isinstance(spec, dict) or not isinstance(spec.get("image"), str) or "dist" in spec or "implicit" in spec:
+        return None
+    stem = os.path.splitext(os.path.basename(spec["image"]))[0]
+    m = re.match(r"\d{9,}_(.+)$", stem)
+    return _clean(m.group(1) if m else stem, "") or None
+
+
 def export_bitmap(recipe, name, opt=None):
-    """the drawing as a picture in out/: opt = {width (px), underlay, strength (%), colours, transparent, format}"""
+    """the drawing as a picture in out/: opt = {width (px), underlay, strength (%), colours, transparent, format}.
+    The file is named after the tone picture, then the project: <picture>_<project>_bitmap.png
+    (a project still called "untitled", or one already named after the picture, adds nothing)."""
     opt = opt or {}
     name = _clean(name, "hatch")
+    pic = picture_name(recipe)
+    if pic and pic.lower() not in name.lower():
+        name = pic if name in ("untitled", "hatch") else f"{pic}_{name}"
     res, (grid, F, layers, fit) = render(recipe)
     W, H = recipe["size_mm"]
     width = int(min(12000, max(100, float(opt.get("width") or 2000))))
