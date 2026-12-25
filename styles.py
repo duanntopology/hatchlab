@@ -20,8 +20,14 @@ flow        like spacing, but the direction follows the image's contours by defa
 
 wave        engraving-style parallel lines that wiggle more where it is darker
     tone, angle, sep (default 1.2)
-    amp        max amplitude mm (default 0.45*sep); field allowed
-    freq       wiggles per mm along the line (default 0.6); field allowed
+    amp        amplitude: how far the line swings to each side, mm, at full tone
+               (default 0.45*sep); field allowed
+    wave_pitch mm from one wave to the next along the line; field allowed.
+               (`freq`, waves per mm, is the older way to say the same thing: pitch = 1/freq.
+               Default freq 0.6. wave_pitch wins when both are given.)
+    waveform   "sine" (default) | "triangle" | "sawtooth" | "square"
+    pulse_width  square only: the share of each wave spent on the high side, 0.05..0.95
+               (default 0.5); field allowed, e.g. "tone" for pulse width modulation
     gamma      tone -> amplitude response (default 1)
     cutoff     break the line where tone is below this (default: never)
 
@@ -113,7 +119,9 @@ spiral      one Archimedean spiral (or concentric rings) from a centre point
     mode       "wave": the line wiggles across itself more where darker
                "plain": the line just breaks where tone is below `cutoff`
     pitch      mm between turns (default 1.2)
-    amp        max wiggle mm (default 0.45*pitch); freq wiggles per mm (default 0.8)
+    amp        amplitude mm (default 0.45*pitch)
+    wave_pitch mm from one wave to the next (or the older `freq`, waves per mm, default 0.8)
+    waveform, pulse_width   as in the wave style; pulse_width may be a field
     cx, cy     centre as % of the page (default 50, 50); turn: "ccw" | "cw"
     phase_jitter  0..1, smooth random drift in the wiggle rate (and a random start per
                ring) so wiggles stop lining up across turns (radial moire); seed
@@ -251,12 +259,76 @@ def flow(F, L):
     return spacing(F, L)
 
 
+WAVEFORMS = ("sine", "triangle", "sawtooth", "square")
+
+
+def _waveform(cyc, shape, duty=0.5):
+    """A wave shape sampled along a line, with its corners and steps kept sharp.
+
+    cyc    phase at each sample of the line, in whole waves (never decreasing)
+    shape  "triangle" | "sawtooth" | "square"   (sine needs none of this)
+    duty   square only: share of each wave on the high side; a number or one value per sample
+
+    Returns (u, w): u = positions along the line as fractional sample indices (every
+    sample, plus one extra point at each corner and two at each step), w = the wave, -1..1.
+    Everything is worked out by phase, so a sample can never land on the wrong side of a step.
+    """
+    n = len(cyc)
+    idx = np.arange(n, dtype=float)
+    if n < 2 or cyc[-1] <= cyc[0]:
+        return idx, np.zeros(n)
+    k = np.arange(math.floor(cyc[0]) - 1, math.floor(cyc[-1]) + 3, dtype=float)
+    if shape == "triangle":            # 0 rising at phase 0, peak at 1/4, trough at 3/4
+        ph = np.stack([k + 0.25, k + 0.75], axis=1).ravel()
+        left = right = np.tile([1.0, -1.0], len(k))
+    elif shape == "sawtooth":          # ramps up through 0 at phase 0, drops at 1/2
+        ph, left, right = k + 0.5, np.ones(len(k)), -np.ones(len(k))
+    elif shape == "square":            # high from phase 0 for `duty` of the wave, then low
+        d = np.asarray(duty, dtype=float)
+        if d.ndim:                     # pulse width from a field: read it where each pulse sits
+            at = np.interp(k, cyc, idx)
+            for _ in range(2):
+                dk = np.interp(at, idx, d)
+                at = np.interp(k + np.clip(dk, 0.02, 0.98), cyc, idx)
+            d = dk
+        d = np.clip(d, 0.02, 0.98)
+        ph = np.stack([k, k + d], axis=1).ravel()
+        left, right = np.tile([-1.0, 1.0], len(k)), np.tile([1.0, -1.0], len(k))
+    else:
+        raise ValueError(f"waveform {shape!r}: use one of {', '.join(WAVEFORMS)}")
+    # each sample: on the straight run between the knot before it and the knot after it
+    j = np.clip(np.searchsorted(ph, cyc, side="right"), 1, len(ph) - 1)
+    f = (cyc - ph[j - 1]) / (ph[j] - ph[j - 1])
+    ws = right[j - 1] + (left[j] - right[j - 1]) * np.clip(f, 0, 1)
+    # the knots that fall inside the line become points of their own
+    m = (ph > cyc[0]) & (ph < cyc[-1])
+    pk, lk, rk = ph[m], left[m], right[m]
+    step = lk != rk
+    phase = np.concatenate([cyc, pk, pk[step]])
+    order = np.concatenate([np.full(n, 2), np.zeros(len(pk)), np.ones(int(step.sum()))])
+    w = np.concatenate([ws, lk, rk[step]])
+    uk = np.interp(pk, cyc, idx)
+    u = np.concatenate([idx, uk, uk[step]])
+    o = np.lexsort((order, phase))
+    return u[o], w[o]
+
+
+def _wave_rate(F, L, default):
+    """waves per mm along the line, as a field: from wave_pitch (mm per wave) or freq"""
+    if L.get("wave_pitch") is not None:
+        pitch = F.scalar(L["wave_pitch"])
+        return lambda x, y: 1.0 / np.maximum(pitch.at_many(x, y), 0.05)
+    return F.scalar(L.get("freq", default)).at_many
+
+
 def wave(F, L):
     tone = F.scalar(L.get("tone", "tone"))
     o = F.orient(L.get("angle", 0))
     sep = F.scalar(L.get("sep", 1.2))
     amp = F.scalar(L.get("amp", 0.45 * _typ(sep)))
-    freq = F.scalar(L.get("freq", 0.6))
+    rate = _wave_rate(F, L, 0.6)
+    shape = L.get("waveform", "sine")
+    duty = F.scalar(L.get("pulse_width", 0.5)) if shape == "square" else None
     g = L.get("gamma", 1.0)
     cutoff = L.get("cutoff")
     carriers = streamlines(F.g.W, F.g.H, o, sep, mask=None, dtest=L.get("dtest", 0.8),
@@ -272,10 +344,19 @@ def wave(F, L):
         n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
         tv = tone.at_many(pts[:, 0], pts[:, 1]).clip(0, 1) ** g
         av = amp.at_many(pts[:, 0], pts[:, 1])
-        fv = freq.at_many(pts[:, 0], pts[:, 1])
-        phase = 2 * math.pi * np.cumsum(fv * ds)
-        disp = (av * tv * np.sin(phase))[:, None] * n
-        wpts = pts + disp
+        fv = rate(pts[:, 0], pts[:, 1])
+        if shape == "sine":
+            phase = 2 * math.pi * np.cumsum(fv * ds)
+            disp = (av * tv * np.sin(phase))[:, None] * n
+            wpts = pts + disp
+        else:
+            dv = duty.at_many(pts[:, 0], pts[:, 1]) if duty is not None else 0.5
+            u, w = _waveform(np.cumsum(fv * ds), shape, dv)
+            idx = np.arange(len(pts))
+            at = lambda a: np.interp(u, idx, a)
+            swing = at(av * tv) * w
+            wpts = np.stack([at(pts[:, 0]) + swing * at(n[:, 0]), at(pts[:, 1]) + swing * at(n[:, 1])], axis=1)
+            tv = at(tv)
         if cutoff is None:
             out.append(wpts)
         else:
@@ -859,7 +940,9 @@ def spiral(F, L):
     W, H = F.g.W, F.g.H
     pitch = float(L.get("pitch", 1.2))
     amp = float(L.get("amp", 0.45 * pitch))
-    freq = float(L.get("freq", 0.8))
+    freq = 1.0 / max(float(L["wave_pitch"]), 0.05) if L.get("wave_pitch") is not None else float(L.get("freq", 0.8))
+    wshape = L.get("waveform", "sine")
+    duty = F.scalar(L.get("pulse_width", 0.5)) if wshape == "square" else None
     g = float(L.get("gamma", 1.0))
     mode = L.get("mode", "wave")
     cutoff = L.get("cutoff")
@@ -906,8 +989,18 @@ def spiral(F, L):
                 nz /= (nz.std() + 1e-12)
                 rate = freq * np.clip(1 + 0.45 * jit * nz, 0.25, None)
                 start = rng.uniform(0, 2 * math.pi) * jit
-            phase = start + 2 * math.pi * np.cumsum(rate * seg)
-            P = P + N * (amp * t ** g * np.sin(phase))[:, None]
+            if wshape == "sine":
+                phase = start + 2 * math.pi * np.cumsum(rate * seg)
+                P = P + N * (amp * t ** g * np.sin(phase))[:, None]
+            else:
+                cx_, cy_ = np.clip(P[:, 0], 0, W), np.clip(P[:, 1], 0, H)
+                dv = duty.at_many(cx_, cy_) if duty is not None else 0.5
+                u, w = _waveform(start / (2 * math.pi) + np.cumsum(rate * seg), wshape, dv)
+                idx = np.arange(len(P))
+                at = lambda a: np.interp(u, idx, a)
+                P, N, t = np.stack([at(P[:, 0]), at(P[:, 1])], axis=1), np.stack([at(N[:, 0]), at(N[:, 1])], axis=1), at(t)
+                inside = (P[:, 0] >= 0) & (P[:, 0] <= W) & (P[:, 1] >= 0) & (P[:, 1] <= H)
+                P = P + N * (amp * t ** g * w)[:, None]
             keep = inside if cutoff is None else inside & (t > cutoff)
         else:
             keep = inside & (t > cutoff)

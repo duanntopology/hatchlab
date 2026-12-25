@@ -262,8 +262,9 @@ const P = {
   gamma:   {label: "Response curve", min: 0.3, max: 3, step: 0.05, def: 1},
   cutoff:  {label: "Blank below", min: 0, max: 0.5, step: 0.01, def: 0.06},
   feather: {label: "Edge feather", min: 0, max: 0.2, step: 0.01, def: 0.05},
-  amp:     {label: "Wave size (mm)", min: 0, max: 2.5, step: 0.05, def: 0.55},
-  freq:    {label: "Wiggles / mm", min: 0.1, max: 2, step: 0.05, def: 0.6},
+  amp:     {label: "Amplitude (mm)", min: 0, max: 2.5, step: 0.05, def: 0.55, tip: "how far the line swings to each side of its path where the picture is darkest"},
+  wave_pitch:  {label: "Pitch (mm)", min: 0.2, max: 10, step: 0.05, def: 1.65, tip: "the length of one wave: mm from one peak to the next along the line"},
+  pulse_width: {label: "Pulse width", min: 0.05, max: 0.95, step: 0.01, def: 0.5, tip: "square wave: the share of each wave spent on the high side (0.5 = even). Press ƒ to drive it from a field, e.g. tone"},
   flow_blur:   {label: "Contour blur (mm)", min: 0.5, max: 12, step: 0.5, def: 3, nofx: true},
   flow_smooth: {label: "Flow smoothing", min: 0, max: 8, step: 0.5, def: 2, nofx: true},
   fallback:    {label: "Flat-area angle", min: -90, max: 90, step: 1, def: 45, nofx: true},
@@ -386,7 +387,7 @@ const STYLES = {
   crosshatch: {label: "Crosshatch", params: ["sep", "angle", "feather"], levels: true},
   spacing:    {label: "Spacing",    params: ["angle", "sep_min", "sep_max", "gamma", "cutoff"]},
   flow:       {label: "Flow",       params: ["sep_min", "sep_max", "gamma", "cutoff", "flow_blur", "flow_smooth", "fallback"], mode: true},
-  wave:       {label: "Wave",       params: ["angle", "sep", "amp", "freq", "gamma"], cutoff: true},
+  wave:       {label: "Wave",       params: ["angle", "sep", "amp", "wave_pitch", "gamma"], cutoff: true, waves: true},
   intaglio:   {label: "Intaglio",   params: ["sep", "w_min", "w_max", "gamma", "cutoff"], intaglio: true},
   hilbert:    {label: "Hilbert curve", params: ["sep_min", "sep_max", "gamma", "cutoff"], nofx: true},
   reaction:   {label: "Reaction-diffusion", params: ["feature", "iterations", "seed", "level", "gamma"], nofx: true, reaction: true},
@@ -454,6 +455,7 @@ function newLayer(style, i) {
   L.uid = "L" + Math.random().toString(36).slice(2, 9);
   for (const k in P) if (L.vals[k] === undefined) L.vals[k] = P[k].def;   // every mode has its defaults
   L.omode = "levels"; L.olevels = [{on: true, v: 0.5}];
+  L.wf = "sine";                                   // wave shape (wave and spiral styles)
   if (style === "outline") L.color = "#FF0000";
   if (style === "wave") { L.vals.sep = 1.2; L.vals.angle = 0; L.vals.cutoff = 0.03; }
   if (style === "crosshatch") L.vals.sep = 0.9;
@@ -461,7 +463,7 @@ function newLayer(style, i) {
   if (style === "hilbert") Object.assign(L.vals, {sep_min: 0.7, sep_max: 6.5, cutoff: 0});
   if (style === "reaction") { Object.assign(L.vals, {sep: 0.7, angle: 45}); L.rdLight = "spots"; L.rdDark = "mazes"; L.rdRender = "contours"; }
   if (style === "contours") { Object.assign(L.vals, {cutoff: 0}); L.height = ""; L.shade = false; }
-  if (style === "spiral") { Object.assign(L.vals, {amp: 0.55, freq: 0.8, cutoff: 0.05}); L.spShape = "spiral"; L.spMode = "wave"; L.spTurn = "ccw"; L.cutoffOn = false; }
+  if (style === "spiral") { Object.assign(L.vals, {amp: 0.55, wave_pitch: 1.25, cutoff: 0.05}); L.spShape = "spiral"; L.spMode = "wave"; L.spTurn = "ccw"; L.cutoffOn = false; }
   if (style === "flowfield") { Object.assign(L.vals, {sep_min: 0.6, sep_max: 3.5, cutoff: 0.05, length: 0}); L.ffMode = "even"; L.overlap = false; }
   if (style === "truchet") { Object.assign(L.vals, {cutoff: 0.05}); L.tMotif = "arcs"; L.tBy = "lines"; }
   if (style === "chars") { Object.assign(L.vals, {cutoff: 0.05}); L.cText = "HATCHLAB "; L.cFont = ""; L.cBold = false; L.cItalic = false; L.cMono = false; L.cDraw = "outline"; }
@@ -541,10 +543,15 @@ function toRecipe() {
     if (L.style === "spiral") {
       o.shape = L.spShape; o.mode = L.spMode; o.turn = L.spTurn;
       if (L.spMode === "wave") {
-        o.amp = +L.vals.amp; o.freq = +L.vals.freq; if (L.cutoffOn) o.cutoff = +L.vals.cutoff;
+        o.amp = +L.vals.amp; o.wave_pitch = +L.vals.wave_pitch; if (L.cutoffOn) o.cutoff = +L.vals.cutoff;
         if (+L.vals.phase_jitter > 0) { o.phase_jitter = +L.vals.phase_jitter; o.seed = +L.vals.seed; }
       }
       else o.cutoff = +L.vals.cutoff;
+    }
+    if (L.style === "wave" || (L.style === "spiral" && L.spMode === "wave")) {
+      if (o.freq !== undefined) delete o.wave_pitch;                        // an older recipe's rate this page could not turn into a pitch: left as it was
+      if (WAVEFORMS.includes(L.wf) && L.wf !== "sine") o.waveform = L.wf;
+      if (L.wf === "square") o.pulse_width = L.fx.pulse_width ? parseSpec(L.vals.pulse_width) : +L.vals.pulse_width;
     }
     if (L.style === "flowfield") {
       o.mode = L.ffMode; o.sep_min = +L.vals.sep_min; o.sep_max = +L.vals.sep_max;
@@ -691,7 +698,7 @@ function fromRecipe(r) {
     if (typeof o.jump_power === "number") L.vals.jump_power = o.jump_power;
     if (typeof o.pen_z === "number") L.vals.pen_z = o.pen_z;
     L.pen = [1, 2, 3].includes(+o.pen) ? +o.pen : 0;
-    const known = new Set(["edits", "pen_z", "pen", "t_invert", "mask_invert", "source", "mask", "array", "height", "shade", "n_levels", "h_blur", "bold_every", "phase_jitter", "seed", "shape", "turn", "amp", "freq", "pitch", "cx", "cy", "sep_min", "sep_max", "length", "count", "overlap", "gap", "motif", "by", "lines_max", "lines", "tile_min", "render", "r_min", "r_max", "loop", "hop", "lift_light", "dash_len", "jitter", "mode", "angle", "light", "dark", "render", "sep", "follow", "angle", "flow_blur", "cross_above", "cross_angle", "continuous", "max_jump", "jump_power", "style", "name", "color", "enabled", "tone", "join", "levels", "mode", "power", "dither", "dot", "vary_speed", "speed_from", "f_dark", "f_light", "text", "font", "bold", "italic", "mono", "draw", "fill_sep", "steps", "glyphs", "seq", ...LASER, ...STYLES[o.style].params.map(k => P[k].key || k), "speed", "cutoff", ...CLEAN, ...TONEADJ, "detail", "strength"]);
+    const known = new Set(["edits", "pen_z", "pen", "t_invert", "mask_invert", "source", "mask", "array", "height", "shade", "n_levels", "h_blur", "bold_every", "phase_jitter", "seed", "shape", "turn", "amp", "freq", "wave_pitch", "waveform", "pulse_width", "pitch", "cx", "cy", "sep_min", "sep_max", "length", "count", "overlap", "gap", "motif", "by", "lines_max", "lines", "tile_min", "render", "r_min", "r_max", "loop", "hop", "lift_light", "dash_len", "jitter", "mode", "angle", "light", "dark", "render", "sep", "follow", "angle", "flow_blur", "cross_above", "cross_angle", "continuous", "max_jump", "jump_power", "style", "name", "color", "enabled", "tone", "join", "levels", "mode", "power", "dither", "dot", "vary_speed", "speed_from", "f_dark", "f_light", "text", "font", "bold", "italic", "mono", "draw", "fill_sep", "steps", "glyphs", "seq", ...LASER, ...STYLES[o.style].params.map(k => P[k].key || k), "speed", "cutoff", ...CLEAN, ...TONEADJ, "detail", "strength"]);
     L.name = o.name || o.style; L.color = o.color || LB[i % LB.length]; L.enabled = o.enabled !== false;
     L.join = o.join !== false;
     L.edits = Array.isArray(o.edits) ? o.edits : [];
@@ -713,8 +720,19 @@ function fromRecipe(r) {
     }
     if (o.style === "spiral") {
       L.spShape = o.shape || "spiral"; L.spMode = o.mode || "wave"; L.spTurn = o.turn || "ccw";
-      for (const k of ["amp", "freq", "cutoff", "phase_jitter", "seed"]) if (typeof o[k] === "number") L.vals[k] = o[k];
+      for (const k of ["amp", "wave_pitch", "cutoff", "phase_jitter", "seed"]) if (typeof o[k] === "number") L.vals[k] = o[k];
       L.cutoffOn = o.cutoff !== undefined && L.spMode === "wave";
+    }
+    if (o.style === "wave" || o.style === "spiral") {
+      if (o.wave_pitch === undefined && o.freq !== undefined) {              // older recipes say waves per mm: pitch is one over that
+        const t = typeof o.freq === "number" ? "" : specText(o.freq);
+        if (typeof o.freq === "number" && o.freq > 0) L.vals.wave_pitch = 1 / o.freq;
+        else if (t && !t.startsWith("{") && o.style === "wave") { L.vals.wave_pitch = `1/(${t})`; L.fx.wave_pitch = true; }
+        else L.extra.freq = o.freq;
+      }
+      L.wf = WAVEFORMS.includes(o.waveform) ? o.waveform : "sine";
+      if (typeof o.pulse_width === "number") L.vals.pulse_width = o.pulse_width;
+      else if (o.pulse_width !== undefined) { L.vals.pulse_width = specText(o.pulse_width); L.fx.pulse_width = true; }
     }
     if (o.style === "flowfield") {
       L.ffMode = o.mode || "even"; L.overlap = !!o.overlap;
@@ -930,17 +948,28 @@ function h(tag, attrs = {}, ...kids) {
 function numRow(label, get, set, min, max, step, opts = {}) {
   const v = get();
   const range = h("input", {type: "range", min, max, step, value: v});
-  const num = h("input", {type: "number", class: "num", min, max, step, value: v});
+  const num = h("input", {type: "number", class: "num", min, max, step, value: typeof v === "number" && isFinite(v) ? +v.toFixed(4) : v});   // shown rounded; the value itself is untouched
   range.oninput = () => { num.value = range.value; set(+range.value); renderSoon(); };
   num.onchange = () => { range.value = num.value; set(+num.value); renderSoon(); };
-  const row = h("div", {class: "row"}, h("label", {title: label}, label), range, num, opts.fx || h("span"));
+  const row = h("div", {class: "row"}, h("label", {title: opts.tip || label}, label), range, num, opts.fx || h("span"));
   return row;
+}
+// wave shape for the wave and spiral styles: a picker, and the pulse width when it is a square wave
+const WAVEFORMS = ["sine", "triangle", "sawtooth", "square"];
+function waveRows(L) {
+  const e = h("select", {}, ...[["sine", "sine (smooth)"], ["triangle", "triangle (zigzag)"], ["sawtooth", "sawtooth (ramp, then drop)"], ["square", "square (steps)"]]
+    .map(([v, t]) => h("option", {value: v, selected: v === (L.wf || "sine")}, t)));
+  e.onchange = () => { L.wf = e.value; build(); renderSoon(10); };
+  const rows = [h("div", {class: "row wide"}, h("label", {title: "the shape of each wave"}, "Wave shape"), e)];
+  if (L.wf === "square") rows.push(paramRow(L, "pulse_width"),
+    h("div", {class: "hint"}, "Pulse width: how much of each wave sits on the high side. For pulse width modulation press ƒ and type a field, e.g. tone (wider where darker). Type 1 in this layer's Tone field to hold the amplitude steady while the width changes."));
+  return rows;
 }
 // a parameter that can be a number (slider) or a field (text)
 const RD_PATTERNS = ["spots", "mazes", "coral", "worms", "fingerprint", "holes", "mitosis"];
 function paramRow(L, k) {
   const p = P[k];
-  if (p.nofx || (STYLES[L.style].nofx && !["sep", "angle", "speed"].includes(k)) || (L.style === "stochastic" && k === "sep")) return numRow(p.label, () => L.vals[k], v => L.vals[k] = v, p.min, p.max, p.step);
+  if (p.nofx || (STYLES[L.style].nofx && !["sep", "angle", "speed", "pulse_width"].includes(k)) || (L.style === "stochastic" && k === "sep")) return numRow(p.label, () => L.vals[k], v => L.vals[k] = v, p.min, p.max, p.step, {tip: p.tip});
   const fx = h("button", {class: "fx" + (L.fx[k] ? " on" : ""), title: "use a field / expression instead of a number"}, "ƒ");
   fx.onclick = () => {
     if (L.fx[k]) { L.fx[k] = false; L.vals[k] = p.def; }
@@ -951,9 +980,9 @@ function paramRow(L, k) {
     const inp = h("input", {type: "text", class: "field", value: L.vals[k], list: "fieldnames",
                             placeholder: "expression, field name or {json}"});
     inp.oninput = () => { L.vals[k] = inp.value; renderSoon(600); };
-    return h("div", {class: "row fieldrow"}, h("label", {title: p.label}, p.label), inp, fx);
+    return h("div", {class: "row fieldrow"}, h("label", {title: p.tip || p.label}, p.label), inp, fx);
   }
-  return numRow(p.label, () => L.vals[k], v => L.vals[k] = v, p.min, p.max, p.step, {fx});
+  return numRow(p.label, () => L.vals[k], v => L.vals[k] = v, p.min, p.max, p.step, {fx, tip: p.tip});
 }
 
 // open/closed memory (per section key), kept across reloads where storage works
@@ -1647,6 +1676,7 @@ function layerSection(L, i) {
     false, adj ? `· ${adj} changed` : "· contrast, brightness, gamma, blur"));
   if (st.chars) body.push(...charRows(L));
   for (const k of st.params) body.push(paramRow(L, k));
+  if (st.waves) body.push(...waveRows(L), h("div", {class: "hint"}, "Amplitude: how far the line swings to each side where the picture is darkest. Pitch: the length of one wave along the line."));
   if (st.chars) {
     if ((L.cDraw || "outline") !== "outline") body.push(paramRow(L, "cfill"));
     if (S.machine === "laser") body.push(paramRow(L, "csteps"),
@@ -1708,14 +1738,14 @@ function layerSection(L, i) {
     body.push(sel("Tone as", [["wave", "wiggle (bigger where darker)"], ["plain", "break the line in light areas"]], L.spMode, v => L.spMode = v));
     body.push(sel("Turn", [["ccw", "anticlockwise"], ["cw", "clockwise"]], L.spTurn, v => L.spTurn = v));
     if (L.spMode === "wave") {
-      body.push(paramRow(L, "amp"), paramRow(L, "freq"), paramRow(L, "phase_jitter"));
+      body.push(paramRow(L, "amp"), paramRow(L, "wave_pitch"), ...waveRows(L), paramRow(L, "phase_jitter"));
       if (+L.vals.phase_jitter > 0) body.push(paramRow(L, "seed"));
       const c = h("input", {type: "checkbox", checked: L.cutoffOn});
       c.onchange = () => { L.cutoffOn = c.checked; build(); renderSoon(10); };
       body.push(h("div", {class: "row wide"}, h("label", {}, "Break in light areas"), h("span", {}, c)));
       if (L.cutoffOn) body.push(paramRow(L, "cutoff"));
     } else body.push(paramRow(L, "cutoff"));
-    body.push(h("div", {class: "hint"}, "Keep Wave size under half the turn spacing so turns don't cross. Centre can sit off the page (e.g. 0, 0) for big arcs."));
+    body.push(h("div", {class: "hint"}, "Keep Amplitude under half the turn spacing so turns don't cross. Pitch is the length of one wave along the line. Centre can sit off the page (e.g. 0, 0) for big arcs."));
   }
   if (st.flowfield) {
     const m = h("select", {}, ...[["even", "evenly spaced lines (spacing from tone)"], ["particles", "particles (lines seeded where dark)"]]
