@@ -208,11 +208,11 @@ def run(recipe, base_dir, out_dir, log=print, cache=True):
             # one pen-down path: every gap is drawn (up to max_jump, 0 = any length)
             mj = float(L.get("max_jump", 0) or 0)
             groups = [{"lines": [l for g in groups for l in g["lines"]], "join_ok": None,
-                       "join_dist": mj if mj > 0 else 1e9}]
+                       "join_dist": mj if mj > 0 else 1e9, "smoothed": all(g.get("smoothed") for g in groups)}]
         joins = [] if L.get("continuous") else None        # the gaps a continuous line draws across
         for gk, g in enumerate(groups):
             n0 = len(strokes)
-            base = [smooth(np.asarray(l, dtype=float), sm) for l in g["lines"]]
+            base = [smooth(np.asarray(l, dtype=float), 0.0 if g.get("smoothed") else sm) for l in g["lines"]]   # a style that smoothed its own lines says so
             base = compose.clip(base, obj_mask)          # once, in the motif's own frame
             if L.get("continuous"):
                 jd = g["join_dist"]

@@ -39,6 +39,24 @@ outline     contour lines on their own layer (numbers only, no fields)
     blur       mm, smooths the tone before tracing (default 0.5)
     detail     mm, edge scale for "edges" mode (default 1.0; bigger = only big forms)
     strength   0..1, how strong an edge must be to draw (default 0.15)
+    weight     line weight: what makes a line heavy. Leave out for one plain pen line. One of
+               "tone"   heavier where the picture is darker around the line
+               "outer"  the outside edge of the object heavy, the lines inside it light
+                        (a technical drawing's line weights)
+               "nib"    heavy across one direction, thin along it, like a broad pen nib
+               "even"   every line heavy (use with taper for brush strokes)
+    width      mm, the heaviest line, edge to edge (default 1.2). The lightest is one pen line.
+    draw_as    "solid" (default): close parallel passes that fill the width; or "wave": the
+               line swings side to side (then wave_pitch, default 0.5, waveform, pulse_width)
+    taper      mm: every open line thins to a point over this far at each end (default 0)
+    weight_gamma  tone: darkness -> weight response (default 1)
+    weight_blur   tone: the darkness is the tone averaged this far around the line (mm, default 2)
+    weight_from   tone: another field to take the darkness from
+    inner      outer: weight of the inside lines, 0..1 of the heaviest (default 0 = one pen line)
+    outer_above   outer: the object is whatever is darker than this (default: the lowest level,
+               or 0.1 in edges mode); holes in it count as inside
+    outer_reach   outer: mm from the object's edge that still counts as the edge (default 1)
+    nib_angle  nib: the direction the nib's edge lies along, degrees (default 45)
 
 intaglio    engraving lines that swell in the darks and taper to hairlines in the lights;
             each line is a ribbon of close passes, joined so a ribbon is one pen-down stroke
@@ -166,7 +184,7 @@ import numpy as np
 
 from engine import streamlines
 from fields import Scalar
-from paths import simplify, turnaround
+from paths import length, simplify, smooth, turnaround
 
 
 def _joiner(sep, ok, k=1.8):
@@ -1095,8 +1113,128 @@ def outline(F, L):
             levels = [levels]
         for lv in levels:
             lines.extend(to_mm(c) for c in find_contours(t, float(lv)) if len(c) >= 2)
+    kind = L.get("weight")
+    if kind:
+        # the weight goes on after the smoothing, or the smoothing would round it away
+        sm, ml = float(L.get("smooth", 0.3)), float(L.get("min_len", 2.0))
+        lines = [smooth(np.asarray(l, dtype=float), sm) for l in lines]
+        lines = [l for l in lines if len(l) >= 2 and length(l) >= ml]
+        at = lambda grid: (lambda x, y: ndimage.map_coordinates(grid, [np.asarray(y) / res, np.asarray(x) / res], order=1, mode="nearest"))
+        if kind == "tone":
+            if L.get("weight_from") is not None:
+                dark = F.scalar(L["weight_from"]).at_many
+            else:
+                dark = at(ndimage.gaussian_filter(t, max(0.0, float(L.get("weight_blur", 2.0))) / res))
+            g = float(L.get("weight_gamma", 1.0))
+            wfun = lambda P, d: np.clip(dark(P[:, 0], P[:, 1]), 0, 1) ** g
+        elif kind == "outer":
+            lv = L.get("levels", [0.5])
+            lv = [lv] if isinstance(lv, (int, float)) else lv
+            thr = L.get("outer_above")
+            thr = float(thr) if thr is not None else (float(min(lv)) if L.get("mode", "levels") != "edges" and len(lv) else 0.1)
+            obj = ndimage.binary_fill_holes(t > thr)
+            if obj.any() and not obj.all():
+                far = at(np.where(obj, ndimage.distance_transform_edt(obj), ndimage.distance_transform_edt(~obj)) * res)
+            else:
+                far = lambda x, y: np.full(len(x), 1e9)
+            reach, inner = max(0.05, float(L.get("outer_reach", 1.0))), float(np.clip(L.get("inner", 0.0), 0, 1))
+            wfun = lambda P, d: inner + (1 - inner) * np.clip((2 * reach - far(P[:, 0], P[:, 1])) / reach, 0, 1)
+        elif kind == "nib":
+            na = math.radians(float(L.get("nib_angle", 45.0)))
+            wfun = lambda P, d: np.abs(np.sin(np.arctan2(d[:, 1], d[:, 0]) - na))
+        elif kind == "even":
+            wfun = lambda P, d: np.ones(len(P))
+        else:
+            raise ValueError(f'outline weight {kind!r}: use "tone", "outer", "nib" or "even"')
+        pen = getattr(F, "pen", 0.4)
+        return [{"lines": _weighted(F, L, lines, wfun), "join_ok": None, "smoothed": True,
+                 "join_dist": max(float(L.get("join_dist", 0.3)), 1.2 * pen)}]
     # outlines are not zig-zagged; only ends that practically touch get merged
     return [{"lines": lines, "join_ok": None, "join_dist": float(L.get("join_dist", 0.3))}]
+
+
+def _weighted(F, L, lines, wfun):
+    """Finished lines -> the same lines with a weight that changes along them.
+
+    wfun(points, directions) gives the weight 0..1 at each point: 0 is one pen line, 1 is `width`
+    mm edge to edge. Drawn solid (a centre pass, passes every 0.8 pen out from it, and a pass along
+    each edge, each only where the line is wide enough for it) or as a wave of that width."""
+    from scipy.ndimage import gaussian_filter1d
+    pen = getattr(F, "pen", 0.4)
+    hmax = max(0.0, (float(L.get("width", 1.2)) - pen) / 2)        # furthest a pen centre goes from the line
+    taper = max(0.0, float(L.get("taper", 0.0)))
+    as_wave = L.get("draw_as", "solid") == "wave"
+    if as_wave:
+        rate = _wave_rate(F, dict(L, wave_pitch=L.get("wave_pitch", 0.5)), 2.0)
+        shape = L.get("waveform", "sine")
+        if shape not in WAVEFORMS:
+            raise ValueError(f"waveform {shape!r}: use one of {', '.join(WAVEFORMS)}")
+        duty = F.scalar(L.get("pulse_width", 0.5)) if shape == "square" else None
+    pitch = 0.8 * pen                                              # between solid passes
+    out = []
+    for l in lines:
+        l = np.asarray(l, dtype=float)
+        if len(l) < 2:
+            continue
+        closed = len(l) > 3 and float(np.hypot(*(l[0] - l[-1]))) < 1e-6
+        cum = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(l, axis=0).T))])
+        if cum[-1] <= 0:
+            continue
+        ds = 0.15
+        if as_wave:                                  # at least a dozen points to every wave, so a tight sine is still round
+            ds = float(np.clip(1.0 / (12.0 * max(float(np.max(rate(l[:, 0], l[:, 1]))), 1e-6)), 0.03, 0.15))
+        n = max(2, int(round(cum[-1] / ds)))
+        s = np.linspace(0, cum[-1], n + 1)
+        step = cum[-1] / n
+        pts = np.stack([np.interp(s, cum, l[:, 0]), np.interp(s, cum, l[:, 1])], axis=1)
+        if closed:                                   # the direction at the seam looks across it
+            d = np.roll(pts[:-1], -1, axis=0) - np.roll(pts[:-1], 1, axis=0)
+            d = np.vstack([d, d[:1]])
+        else:
+            d = np.gradient(pts, axis=0)
+        nrm = np.stack([-d[:, 1], d[:, 0]], axis=1)
+        nrm /= np.linalg.norm(nrm, axis=1, keepdims=True) + 1e-12
+        x, y = pts[:, 0], pts[:, 1]
+        w = np.clip(wfun(pts, d), 0, 1)
+        if len(w) > 4:                               # no sudden changes of weight
+            w = gaussian_filter1d(w[:-1], 0.6 / step, mode="wrap") if closed else gaussian_filter1d(w, 0.6 / step, mode="nearest")
+            w = np.append(w, w[0]) if closed else w
+        if taper > 0 and not closed:
+            e = np.clip(np.minimum(s, cum[-1] - s) / taper, 0, 1)
+            w = w * e * e * (3 - 2 * e)
+        half = hmax * w
+        if not as_wave:
+            passes = [(np.zeros(len(pts)), np.ones(len(pts), dtype=bool))]
+            for j in range(1, int(max(0.0, hmax - 0.1 * pen) / pitch) + 1):      # fixed distances out from the centre
+                for sg in (1.0, -1.0):                                            # (never more than 0.9 pen from the edge pass: no streaks)
+                    passes.append((np.full(len(pts), sg * j * pitch), half > j * pitch + 0.1 * pen))
+            for sg in (1.0, -1.0):                                                # the two edges follow the width
+                passes.append((sg * half, half > 0.25 * pen))
+            for off, keep in passes:
+                P = pts + nrm * off[:, None]
+                if keep.all():
+                    if closed:
+                        P[-1] = P[0]
+                    out.append(P)
+                else:
+                    out.extend(_runs(P, keep))
+            continue
+        cyc = np.concatenate([[0], np.cumsum(rate(x, y)[:-1] * step)])
+        if closed and cyc[-1] >= 0.75:               # a whole number of waves, so the loop closes on itself
+            cyc *= max(1.0, round(cyc[-1])) / cyc[-1]
+        if shape == "sine":
+            wv = pts + nrm * (half * np.sin(2 * math.pi * cyc))[:, None]
+        else:
+            dv = duty.at_many(x, y) if duty is not None else 0.5
+            u, f = _waveform(cyc, shape, dv)
+            idx = np.arange(len(pts))
+            at = lambda v: np.interp(u, idx, v)
+            sw = at(half) * f
+            wv = np.stack([at(x) + sw * at(nrm[:, 0]), at(y) + sw * at(nrm[:, 1])], axis=1)
+        if closed:
+            wv[-1] = wv[0]
+        out.append(wv)
+    return out
 
 
 def perimeters(F, L):

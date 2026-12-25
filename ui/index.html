@@ -264,6 +264,12 @@ const P = {
   feather: {label: "Edge feather", min: 0, max: 0.2, step: 0.01, def: 0.05},
   amp:     {label: "Amplitude (mm)", min: 0, max: 2.5, step: 0.05, def: 0.55, tip: "how far the line swings to each side of its path where the picture is darkest"},
   wave_pitch:  {label: "Pitch (mm)", min: 0.2, max: 10, step: 0.05, def: 1.65, tip: "the length of one wave: mm from one peak to the next along the line"},
+  o_width:  {label: "Heaviest line (mm)", min: 0.3, max: 6, step: 0.05, def: 1.2, nofx: true, tip: "the widest a line gets, edge to edge. The lightest line is one pass of the pen"},
+  o_gamma:  {label: "Response curve", min: 0.3, max: 3, step: 0.05, def: 1, nofx: true, tip: "how fast the line gets heavier with darkness: above 1 keeps light areas thin and saves the full weight for the darkest"},
+  o_inner:  {label: "Inner lines (0–1)", min: 0, max: 1, step: 0.05, def: 0, nofx: true, tip: "the weight of the lines inside the object, as a share of the heaviest: 0 = one pass of the pen"},
+  o_above:  {label: "Object darker than", min: 0.02, max: 0.9, step: 0.01, def: 0.1, nofx: true, tip: "the object is everything darker than this; its outside edge gets the heavy line"},
+  o_nib:    {label: "Nib angle (°)", min: -90, max: 90, step: 1, def: 45, nofx: true, tip: "the direction the nib's edge lies along: lines running this way are thin, lines across it are heavy"},
+  o_taper:  {label: "Taper ends (mm)", min: 0, max: 30, step: 0.5, def: 0, nofx: true, tip: "every open line thins to a point over this far at each end; 0 = blunt ends"},
   pulse_width: {label: "Pulse width", min: 0.05, max: 0.95, step: 0.01, def: 0.5, tip: "square wave: the share of each wave spent on the high side (0.5 = even). Press ƒ to drive it from a field, e.g. tone"},
   flow_blur:   {label: "Contour blur (mm)", min: 0.5, max: 12, step: 0.5, def: 3, nofx: true},
   flow_smooth: {label: "Flow smoothing", min: 0, max: 8, step: 0.5, def: 2, nofx: true},
@@ -456,7 +462,7 @@ function newLayer(style, i) {
   for (const k in P) if (L.vals[k] === undefined) L.vals[k] = P[k].def;   // every mode has its defaults
   L.omode = "levels"; L.olevels = [{on: true, v: 0.5}];
   L.wf = "sine";                                   // wave shape (wave and spiral styles)
-  if (style === "outline") L.color = "#FF0000";
+  if (style === "outline") { L.color = "#FF0000"; L.oWeight = ""; L.oDraw = "solid"; L.vals.wave_pitch = 0.5; }
   if (style === "wave") { L.vals.sep = 1.2; L.vals.angle = 0; L.vals.cutoff = 0.03; }
   if (style === "crosshatch") L.vals.sep = 0.9;
   if (style === "spacing") L.vals.angle = 30;
@@ -548,7 +554,7 @@ function toRecipe() {
       }
       else o.cutoff = +L.vals.cutoff;
     }
-    if (L.style === "wave" || (L.style === "spiral" && L.spMode === "wave")) {
+    if (L.style === "wave" || (L.style === "spiral" && L.spMode === "wave") || (L.style === "outline" && OWEIGHTS.includes(L.oWeight) && L.oDraw === "wave")) {
       if (o.freq !== undefined) delete o.wave_pitch;                        // an older recipe's rate this page could not turn into a pitch: left as it was
       if (WAVEFORMS.includes(L.wf) && L.wf !== "sine") o.waveform = L.wf;
       if (L.wf === "square") o.pulse_width = L.fx.pulse_width ? parseSpec(L.vals.pulse_width) : +L.vals.pulse_width;
@@ -610,6 +616,14 @@ function toRecipe() {
       o.mode = L.omode;
       if (L.omode === "levels") o.levels = L.olevels.filter(l => l.on).map(l => +l.v);
       else { o.detail = +L.vals.detail; o.strength = +L.vals.strength; }
+      if (OWEIGHTS.includes(L.oWeight)) {            // line weight: what makes a line heavy, and how the heavy line is drawn
+        o.weight = L.oWeight; o.width = +L.vals.o_width;
+        if (L.oWeight === "tone") o.weight_gamma = +L.vals.o_gamma;
+        if (L.oWeight === "outer") { o.inner = +L.vals.o_inner; if (L.omode === "edges") o.outer_above = +L.vals.o_above; }
+        if (L.oWeight === "nib") o.nib_angle = +L.vals.o_nib;
+        if (+L.vals.o_taper > 0) o.taper = +L.vals.o_taper;
+        if (L.oDraw === "wave") { o.draw_as = "wave"; o.wave_pitch = L.fx.wave_pitch ? parseSpec(L.vals.wave_pitch) : +L.vals.wave_pitch; }
+      }
     }
     if (L.tone && L.tone.trim() && L.tone.trim() !== "tone") o.tone = parseSpec(L.tone);
     if (!L.join) o.join = false;
@@ -698,7 +712,7 @@ function fromRecipe(r) {
     if (typeof o.jump_power === "number") L.vals.jump_power = o.jump_power;
     if (typeof o.pen_z === "number") L.vals.pen_z = o.pen_z;
     L.pen = [1, 2, 3].includes(+o.pen) ? +o.pen : 0;
-    const known = new Set(["edits", "pen_z", "pen", "t_invert", "mask_invert", "source", "mask", "array", "height", "shade", "n_levels", "h_blur", "bold_every", "phase_jitter", "seed", "shape", "turn", "amp", "freq", "wave_pitch", "waveform", "pulse_width", "pitch", "cx", "cy", "sep_min", "sep_max", "length", "count", "overlap", "gap", "motif", "by", "lines_max", "lines", "tile_min", "render", "r_min", "r_max", "loop", "hop", "lift_light", "dash_len", "jitter", "mode", "angle", "light", "dark", "render", "sep", "follow", "angle", "flow_blur", "cross_above", "cross_angle", "continuous", "max_jump", "jump_power", "style", "name", "color", "enabled", "tone", "join", "levels", "mode", "power", "dither", "dot", "vary_speed", "speed_from", "f_dark", "f_light", "text", "font", "bold", "italic", "mono", "draw", "fill_sep", "steps", "glyphs", "seq", ...LASER, ...STYLES[o.style].params.map(k => P[k].key || k), "speed", "cutoff", ...CLEAN, ...TONEADJ, "detail", "strength"]);
+    const known = new Set(["edits", "pen_z", "pen", "t_invert", "mask_invert", "source", "mask", "array", "height", "shade", "n_levels", "h_blur", "bold_every", "phase_jitter", "seed", "shape", "turn", "amp", "freq", "wave_pitch", "waveform", "pulse_width", "weight", "width", "weight_gamma", "inner", "outer_above", "nib_angle", "taper", "draw_as", "pitch", "cx", "cy", "sep_min", "sep_max", "length", "count", "overlap", "gap", "motif", "by", "lines_max", "lines", "tile_min", "render", "r_min", "r_max", "loop", "hop", "lift_light", "dash_len", "jitter", "mode", "angle", "light", "dark", "render", "sep", "follow", "angle", "flow_blur", "cross_above", "cross_angle", "continuous", "max_jump", "jump_power", "style", "name", "color", "enabled", "tone", "join", "levels", "mode", "power", "dither", "dot", "vary_speed", "speed_from", "f_dark", "f_light", "text", "font", "bold", "italic", "mono", "draw", "fill_sep", "steps", "glyphs", "seq", ...LASER, ...STYLES[o.style].params.map(k => P[k].key || k), "speed", "cutoff", ...CLEAN, ...TONEADJ, "detail", "strength"]);
     L.name = o.name || o.style; L.color = o.color || LB[i % LB.length]; L.enabled = o.enabled !== false;
     L.join = o.join !== false;
     L.edits = Array.isArray(o.edits) ? o.edits : [];
@@ -723,8 +737,15 @@ function fromRecipe(r) {
       for (const k of ["amp", "wave_pitch", "cutoff", "phase_jitter", "seed"]) if (typeof o[k] === "number") L.vals[k] = o[k];
       L.cutoffOn = o.cutoff !== undefined && L.spMode === "wave";
     }
-    if (o.style === "wave" || o.style === "spiral") {
-      if (o.wave_pitch === undefined && o.freq !== undefined) {              // older recipes say waves per mm: pitch is one over that
+    if (o.style === "outline") {
+      L.oWeight = OWEIGHTS.includes(o.weight) ? o.weight : ""; L.oDraw = o.draw_as === "wave" ? "wave" : "solid";
+      for (const [k, key] of [["o_width", "width"], ["o_gamma", "weight_gamma"], ["o_inner", "inner"], ["o_above", "outer_above"], ["o_nib", "nib_angle"], ["o_taper", "taper"]])
+        if (typeof o[key] === "number") L.vals[k] = o[key];
+      if (typeof o.wave_pitch === "number") L.vals.wave_pitch = o.wave_pitch;
+      else if (o.wave_pitch !== undefined) { L.vals.wave_pitch = specText(o.wave_pitch); L.fx.wave_pitch = true; }
+    }
+    if (o.style === "wave" || o.style === "spiral" || o.style === "outline") {
+      if (o.style !== "outline" && o.wave_pitch === undefined && o.freq !== undefined) {              // older recipes say waves per mm: pitch is one over that
         const t = typeof o.freq === "number" ? "" : specText(o.freq);
         if (typeof o.freq === "number" && o.freq > 0) L.vals.wave_pitch = 1 / o.freq;
         else if (t && !t.startsWith("{") && o.style === "wave") { L.vals.wave_pitch = `1/(${t})`; L.fx.wave_pitch = true; }
@@ -956,13 +977,15 @@ function numRow(label, get, set, min, max, step, opts = {}) {
 }
 // wave shape for the wave and spiral styles: a picker, and the pulse width when it is a square wave
 const WAVEFORMS = ["sine", "triangle", "sawtooth", "square"];
+const OWEIGHTS = ["tone", "outer", "nib", "even"];                           // outline line weights
 function waveRows(L) {
   const e = h("select", {}, ...[["sine", "sine (smooth)"], ["triangle", "triangle (zigzag)"], ["sawtooth", "sawtooth (ramp, then drop)"], ["square", "square (steps)"]]
     .map(([v, t]) => h("option", {value: v, selected: v === (L.wf || "sine")}, t)));
   e.onchange = () => { L.wf = e.value; build(); renderSoon(10); };
   const rows = [h("div", {class: "row wide"}, h("label", {title: "the shape of each wave"}, "Wave shape"), e)];
   if (L.wf === "square") rows.push(paramRow(L, "pulse_width"),
-    h("div", {class: "hint"}, "Pulse width: how much of each wave sits on the high side. For pulse width modulation press ƒ and type a field, e.g. tone (wider where darker). Type 1 in this layer's Tone field to hold the amplitude steady while the width changes."));
+    h("div", {class: "hint"}, "Pulse width: how much of each wave sits on the high side. For pulse width modulation press ƒ and type a field, e.g. tone (wider where darker)."
+      + (L.style === "outline" ? "" : " Type 1 in this layer's Tone field to hold the amplitude steady while the width changes.")));
   return rows;
 }
 // a parameter that can be a number (slider) or a field (text)
@@ -1879,6 +1902,27 @@ function layerSection(L, i) {
       body.push(h("div", {style: "display:flex;gap:6px"},
         h("button", {class: "small", onclick: () => { L.olevels.push({on: true, v: Math.min(0.95, (L.olevels.at(-1)?.v ?? 0.3) + 0.2)}); build(); renderSoon(10); }}, "+ level"),
         h("button", {class: "small", onclick: () => { if (L.olevels.length > 1) { L.olevels.pop(); build(); renderSoon(10); } }}, "− level")));
+    }
+    const pick = (label, tip, opts, val, set) => { const e = h("select", {}, ...opts.map(([v, t]) => h("option", {value: v, selected: v === val}, t)));
+      e.onchange = () => { set(e.value); build(); renderSoon(10); }; return h("div", {class: "row wide"}, h("label", {title: tip}, label), e); };
+    body.push(pick("Line weight", "what makes a line heavy. Heavy lines are drawn after Clean-up's smoothing",
+      [["", "one pen line everywhere"], ["tone", "heavier where darker"], ["outer", "outer lines heavy, inner light (technical)"],
+       ["nib", "thick and thin, like a pen nib"], ["even", "heavy everywhere"]], L.oWeight || "", v => L.oWeight = v));
+    if (OWEIGHTS.includes(L.oWeight)) {
+      body.push(paramRow(L, "o_width"));
+      if (L.oWeight === "tone") body.push(paramRow(L, "o_gamma"));
+      if (L.oWeight === "outer") { body.push(paramRow(L, "o_inner")); if (L.omode === "edges") body.push(paramRow(L, "o_above")); }
+      if (L.oWeight === "nib") body.push(paramRow(L, "o_nib"));
+      body.push(paramRow(L, "o_taper"));
+      body.push(pick("Heavy lines as", "solid: close passes side by side that fill the width. Wave: one line swinging from side to side",
+        [["solid", "solid (passes side by side)"], ["wave", "a wave"]], L.oDraw || "solid", v => L.oDraw = v));
+      if (L.oDraw === "wave") body.push(paramRow(L, "wave_pitch"), ...waveRows(L));
+      body.push(h("div", {class: "hint"}, {
+        tone: "Lines get heavier where the picture around them is darker.",
+        outer: "The outside edge of the object gets the heaviest line; lines inside it stay light, as in a technical drawing. " + (L.omode === "edges" ? "The object is everything darker than the level set here." : "The object is everything darker than the lowest level."),
+        nib: "Lines running along the nib angle are thin and lines across it are heavy, as from a broad pen. Add a taper for brush-like strokes.",
+        even: "Every line is the full weight. Add a taper so strokes swell in the middle and thin to a point.",
+      }[L.oWeight] + " Set the pen (or beam) width in Canvas to the real one so the passes sit side by side."));
     }
   }
   body.push(group("Clean-up", L.uid + ".clean", CLEAN.map(k => paramRow(L, k)), false,
