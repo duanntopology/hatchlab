@@ -337,8 +337,8 @@ def plot(recipe, name):
     return {"gcode": ex["gcode"], "reply": r, "total": ex["total"]}
 
 
-# default paper position on the bed (override with HATCH_PAPER or the UI's Paper fields): X 78-313, Y 40-352 mm, machine coordinates
-PAPER = tuple(float(v) for v in os.environ.get("HATCH_PAPER", "78,40,313,352").split(","))
+# default paper position on the bed (override with HATCH_PAPER or the UI's Paper fields): X 78-278, Y 40-240 mm (200 x 200), machine coordinates
+PAPER = tuple(float(v) for v in os.environ.get("HATCH_PAPER", "78,40,278,240").split(","))
 _GWORD = re.compile(r"([A-Z])\s*([-+]?[0-9]*\.?[0-9]+)")
 
 

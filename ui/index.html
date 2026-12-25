@@ -418,9 +418,9 @@ const PLOT = {st: null, busy: false, speedT: 0};
 // paper on the bed, machine mm [X0, Y0, X1, Y1] (X0/Y0 = front-left corner). Set in Canvas → Paper; kept in this browser.
 const DEFAULT_IMG = "hatchlab_wordmark.png";        // image a new session starts with (a file in recipes/)
 const DEFAULT_3MF = "Hatchlab_wordmark_261221_v3.3mf";   // 3MF that Tone > 3MF starts on (a file in models/)
-const DEFAULT_PAGE = [190, 100];                    // page a new session starts with, mm: the shape of DEFAULT_IMG
-const DEFAULT_3MF_SCALE = 0.57;                     // scale that fits DEFAULT_3MF (306 mm wide) on DEFAULT_PAGE
-const PAPER_DEFAULT = [78, 40, 313, 352];          // default paper box on the bed: X78 Y40, 235 × 312 (Canvas > Paper changes it)
+const DEFAULT_PAGE = [200, 200];                    // page a new session starts with, mm (DEFAULT_IMG sits whole inside it: fit "contain")
+const DEFAULT_3MF_SCALE = 0.6;                      // scale that fits DEFAULT_3MF (306 mm wide) on DEFAULT_PAGE
+const PAPER_DEFAULT = [78, 40, 278, 240];          // default paper box on the bed: X78 Y40, 200 × 200 (Canvas > Paper changes it)
 const PAPER_MM = (() => {
   try { const p = JSON.parse(localStorage.getItem("hatchlab.paper")); if (Array.isArray(p) && p.length === 4 && p.every(Number.isFinite) && p[2] > p[0] && p[3] > p[1]) return p; } catch {}
   return PAPER_DEFAULT.slice();
@@ -439,7 +439,7 @@ function freshState() {
     name: "untitled", W: DEFAULT_PAGE[0], H: DEFAULT_PAGE[1], res: 0.25, pen: 0.4, speed: 2000, travel: 6000, origin: [0, 0],
     arcs: false, arcTol: 0.02,
     machine: "pen", laser: {s_max: 1000, mode: "M4", air: false}, start: "machine", anchor: "c", fdm: {...FDM_DEF},
-    tone: {mode: "image", image: null, fit: "cover", place: null, gamma: 1, contrast: 1, brightness: 0, blur: 0, invert: false,
+    tone: {mode: "image", image: null, fit: "contain", place: null, gamma: 1, contrast: 1, brightness: 0, blur: 0, invert: false,
            dmode: "", drange: 20, dthresh: 0.5,   // dmode set: the tone is the distance from the picture's outline
            expr: "clip(0.15 + 0.75*smoothstep(48, 5, r), 0, 1)", noise: 25, octaves: 3, seed: 1,
            model: DEFAULT_3MF, axis: "z", z: null, imode: "solid", range: 5, scale: DEFAULT_3MF_SCALE, rot: 0, cx: null, cy: null, normalize: false, iinvert: false},
@@ -2687,7 +2687,7 @@ function paperRows() {
     drawOverlay();
   };
   for (const i of [pX, pY, pW, pH]) i.onchange = apply;
-  const reset = h("button", {class: "small", title: "back to the LightBurn page template: X78 Y40, 235 × 312 mm", onclick: () => {
+  const reset = h("button", {class: "small", title: "back to the default paper: X78 Y40, 200 × 200 mm", onclick: () => {
     const [a, b, c, d] = PAPER_DEFAULT; pX.value = a; pY.value = b; pW.value = c - a; pH.value = d - b; apply(); }}, "reset");
   return [
     h("div", {class: "row wide"}, h("label", {title: "where the paper sits on the plotter bed, machine mm: its front-left corner (LightBurn: bottom-left anchor). The green box on the preview, and what Frame checks against. Saved in this browser, not in the recipe."}, "Paper X / Y (mm)"), h("div", {class: "grid2"}, pX, pY)),
@@ -3200,7 +3200,7 @@ edBar();
     const r = await fetch("/api/recipe/crosshatch");
     S = r.ok ? fromRecipe(await r.json()) : freshState();
     S.name = "untitled";
-    [S.W, S.H] = DEFAULT_PAGE; S.tone.image = null;      // the crosshatch example, on the default image and page
+    [S.W, S.H] = DEFAULT_PAGE; S.tone.image = null; S.tone.fit = "contain";      // the crosshatch example, on the default image and page
   } catch { S = freshState(); }
   SEL = S.layers.length ? S.layers[0].uid : null;
   build();
