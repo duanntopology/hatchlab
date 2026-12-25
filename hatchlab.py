@@ -171,7 +171,8 @@ def run(recipe, base_dir, out_dir, log=print, cache=True):
         banded = (levelled and laser and not L.get("continuous") and L.get("power") in (None, "", "tone")
                   and (L.get("dither") or "none") == "none")
         if levelled and not banded and len(groups) > 1:
-            groups = [{"lines": [l for g in groups for l in g["lines"]], "join_ok": None, "join_dist": 0.0,
+            whole = next((g["whole"] for g in groups if "whole" in g), None)     # lines that run through several levels, uncut
+            groups = [{"lines": whole if whole is not None else [l for g in groups for l in g["lines"]], "join_ok": None, "join_dist": 0.0,
                        "simplified": all(g.get("simplified") for g in groups)}]
         strokes, band = [], []                    # band: the group each stroke came from
         dc = DEFAULT_CLEANUP.get(L["style"], {})

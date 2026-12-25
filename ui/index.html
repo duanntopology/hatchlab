@@ -472,7 +472,7 @@ function newLayer(style, i) {
   if (style === "spiral") { Object.assign(L.vals, {amp: 0.55, wave_pitch: 1.25, cutoff: 0.05}); L.spShape = "spiral"; L.spMode = "wave"; L.spTurn = "ccw"; L.cutoffOn = false; }
   if (style === "flowfield") { Object.assign(L.vals, {sep_min: 0.6, sep_max: 3.5, cutoff: 0.05, length: 0}); L.ffMode = "even"; L.overlap = false; }
   if (style === "truchet") { Object.assign(L.vals, {cutoff: 0.05}); L.tMotif = "arcs"; L.tBy = "lines"; }
-  if (style === "chars") { Object.assign(L.vals, {cutoff: 0.05}); L.cText = "HATCHLAB "; L.cFont = ""; L.cBold = false; L.cItalic = false; L.cMono = false; L.cDraw = "outline"; }
+  if (style === "chars") { Object.assign(L.vals, {cutoff: 0.05}); L.cText = "HATCHLAB "; L.cFont = ""; L.cBold = false; L.cItalic = false; L.cMono = false; L.cDraw = "outline"; L.cJoin = false; }
   if (style === "voronoi") { Object.assign(L.vals, {cutoff: 0.04, gamma: 1.2}); L.vRender = "tsp"; L.vPlace = "tone"; L.vFill = false; L.vVeins = ""; }
   if (style === "stochastic") { Object.assign(L.vals, {sep: 0.9, cutoff: 0.06}); L.sMode = "scribble"; L.randAngle = true; L.liftLight = true; }
   if (style === "intaglio") {
@@ -570,7 +570,8 @@ function toRecipe() {
       if (L.cBold) o.bold = true;
       if (L.cItalic) o.italic = true;
       if (L.cMono) o.mono = true;
-      if (o.draw !== "outline") o.fill_sep = +L.vals.cfill;
+      if (o.draw === "both" || o.draw === "fill") o.fill_sep = +L.vals.cfill;
+      if (o.draw === "single" && L.cJoin) o.join = true;        // each word one unbroken line
       Object.assign(o, glyphsFor(L));               // glyphs + seq: the outlines, traced here from the font
     }
     if (L.style === "truchet") {
@@ -712,7 +713,7 @@ function fromRecipe(r) {
     if (typeof o.jump_power === "number") L.vals.jump_power = o.jump_power;
     if (typeof o.pen_z === "number") L.vals.pen_z = o.pen_z;
     L.pen = [1, 2, 3].includes(+o.pen) ? +o.pen : 0;
-    const known = new Set(["edits", "pen_z", "pen", "t_invert", "mask_invert", "source", "mask", "array", "height", "shade", "n_levels", "h_blur", "bold_every", "phase_jitter", "seed", "shape", "turn", "amp", "freq", "wave_pitch", "waveform", "pulse_width", "weight", "width", "weight_gamma", "inner", "outer_above", "nib_angle", "taper", "draw_as", "pitch", "cx", "cy", "sep_min", "sep_max", "length", "count", "overlap", "gap", "motif", "by", "lines_max", "lines", "tile_min", "render", "r_min", "r_max", "loop", "hop", "lift_light", "dash_len", "jitter", "mode", "angle", "light", "dark", "render", "sep", "follow", "angle", "flow_blur", "cross_above", "cross_angle", "continuous", "max_jump", "jump_power", "style", "name", "color", "enabled", "tone", "join", "levels", "mode", "power", "dither", "dot", "vary_speed", "speed_from", "f_dark", "f_light", "text", "font", "bold", "italic", "mono", "draw", "fill_sep", "steps", "glyphs", "seq", ...LASER, ...STYLES[o.style].params.map(k => P[k].key || k), "speed", "cutoff", ...CLEAN, ...TONEADJ, "detail", "strength"]);
+    const known = new Set(["edits", "pen_z", "pen", "t_invert", "mask_invert", "source", "mask", "array", "height", "shade", "n_levels", "h_blur", "bold_every", "phase_jitter", "seed", "shape", "turn", "amp", "freq", "wave_pitch", "waveform", "pulse_width", "weight", "width", "weight_gamma", "inner", "outer_above", "nib_angle", "taper", "draw_as", "pitch", "cx", "cy", "sep_min", "sep_max", "length", "count", "overlap", "gap", "motif", "by", "lines_max", "lines", "tile_min", "render", "r_min", "r_max", "loop", "hop", "lift_light", "dash_len", "jitter", "mode", "angle", "light", "dark", "render", "sep", "follow", "angle", "flow_blur", "cross_above", "cross_angle", "continuous", "max_jump", "jump_power", "style", "name", "color", "enabled", "tone", "join", "levels", "mode", "power", "dither", "dot", "vary_speed", "speed_from", "f_dark", "f_light", "text", "font", "bold", "italic", "mono", "draw", "join", "fill_sep", "steps", "glyphs", "seq", ...LASER, ...STYLES[o.style].params.map(k => P[k].key || k), "speed", "cutoff", ...CLEAN, ...TONEADJ, "detail", "strength"]);
     L.name = o.name || o.style; L.color = o.color || LB[i % LB.length]; L.enabled = o.enabled !== false;
     L.join = o.join !== false;
     L.edits = Array.isArray(o.edits) ? o.edits : [];
@@ -761,7 +762,7 @@ function fromRecipe(r) {
     }
     if (o.style === "chars") {
       L.cText = typeof o.text === "string" ? o.text : "HATCHLAB "; L.cFont = typeof o.font === "string" ? o.font : "";
-      L.cBold = !!o.bold; L.cItalic = !!o.italic; L.cMono = !!o.mono; L.cDraw = o.draw || "outline";
+      L.cBold = !!o.bold; L.cItalic = !!o.italic; L.cMono = !!o.mono; L.cDraw = o.draw || "outline"; L.cJoin = !!o.join;
       if (typeof o.fill_sep === "number") L.vals.cfill = o.fill_sep;
       if (typeof o.steps === "number") L.vals.csteps = o.steps;
       // the outlines the recipe came with: used when its font is not on this computer
@@ -1611,10 +1612,17 @@ function charRows(L) {
   };
   rows.push(h("div", {class: "row wide"}, h("label", {}, "Style"), h("span", {}, cb("cBold", "bold", "the font's bold, or a thickened regular when it has none"),
     cb("cItalic", "italic", "the font's italic, or a slanted regular when it has none"), cb("cMono", "fixed width", "every character gets the same cell, like a typewriter: the columns line up"))));
-  const dr = h("select", {}, ...[["outline", "outlines"], ["both", "outlines + fill lines"], ["fill", "fill lines only"]]
+  const dr = h("select", {}, ...[["outline", "outlines"], ["both", "outlines + fill lines"], ["fill", "fill lines only"], ["single", "single line (middle of each stroke)"]]
     .map(([v, t]) => h("option", {value: v, selected: (L.cDraw || "outline") === v}, t)));
   dr.onchange = () => { L.cDraw = dr.value; build(); renderSoon(10); };
-  rows.push(h("div", {class: "row wide"}, h("label", {title: "outlines: the edge of every character. Fill lines: straight lines across the inside, for solid characters"}, "Draw"), dr));
+  rows.push(h("div", {class: "row wide"}, h("label", {title: "outlines: the edge of every character. Fill lines: straight lines across the inside, for solid characters. Single line: one line down the middle of every stroke, so any font becomes a single-line font"}, "Draw"), dr));
+  if (L.cDraw === "single") {
+    const jn = h("input", {type: "checkbox", checked: !!L.cJoin});
+    jn.onchange = () => { L.cJoin = jn.checked; renderSoon(10); };
+    rows.push(h("div", {class: "row wide"}, h("label", {title: "each word is written as one unbroken line: every character is drawn without lifting, going back over a stroke where it has to, and runs on into the next character"}, "Joined up"),
+        h("span", {class: "toggle"}, jn, h("span", {class: "hint", style: "margin:0"}, "each word is one unbroken line"))),
+      h("div", {class: "hint"}, "Single line follows the middle of the font's strokes: plain, even fonts (Helvetica, Futura, Arial) come out cleanest, and serifs mostly drop away. For joined-up handwriting pick a script font such as Snell Roundhand or Savoye LET and tick Joined up. A space ends the line; take the spaces out of the text for one line per row."));
+  }
   return rows;
 }
 
@@ -1701,7 +1709,7 @@ function layerSection(L, i) {
   for (const k of st.params) body.push(paramRow(L, k));
   if (st.waves) body.push(...waveRows(L), h("div", {class: "hint"}, "Amplitude: how far the line swings to each side where the picture is darkest. Pitch: the length of one wave along the line."));
   if (st.chars) {
-    if ((L.cDraw || "outline") !== "outline") body.push(paramRow(L, "cfill"));
+    if (L.cDraw === "both" || L.cDraw === "fill") body.push(paramRow(L, "cfill"));
     if (S.machine === "laser") body.push(paramRow(L, "csteps"),
       h("div", {class: "hint"}, "Each character burns at one power: the tone under it, rounded to this many steps from Lights to Darks power. In the LightBurn project every step is a layer of its own. Lights power 0 leaves the lightest step unburnt."));
     else body.push(h("div", {class: "hint"}, "Pen: a character is drawn wherever the tone is above 'Blank below'. On the laser the tone also sets each character's power."));

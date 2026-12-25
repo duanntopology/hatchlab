@@ -163,7 +163,11 @@ chars       rows of characters that fill the page; the text repeats until the pa
     tracking   extra gap between characters as a multiple of size (default 0)
     angle      direction of the rows, degrees (default 0)
     mono       true: every character gets the same cell width
-    draw       "outline" (default), "both" (outline + fill lines) or "fill"
+    draw       "outline" (default), "both" (outline + fill lines), "fill", or "single": one
+               line down the middle of every stroke, so any font is a single-line font
+    join       with draw "single": true writes each word as one unbroken line. Every
+               character is drawn without lifting (going back over a stroke where it has
+               to) and runs straight on into the next one
     fill_sep   mm between the fill lines inside a character (default 0.3)
     steps      number of tone steps on the laser (default 6): each is one power, and one
                LightBurn layer in the exported project
@@ -1364,11 +1368,17 @@ def chars(F, L):
     for g in raw:
         loops = [np.asarray(p, float).reshape(-1, 2) / 1000.0 for p in g.get("p", [])]
         loops = [p for p in loops if len(p) >= 3]
-        lines = [] if draw == "fill" else [np.vstack([p, p[:1]]) for p in loops]
-        if loops and draw in ("fill", "both"):
-            lines += _glyph_fill(loops, fsp)
+        mid = None
+        if draw == "single":
+            import centreline
+            mid = centreline.glyph(loops, getattr(F, "pen", 0.4) / size)
+            lines = mid["strokes"]
+        else:
+            lines = [] if draw == "fill" else [np.vstack([p, p[:1]]) for p in loops]
+            if loops and draw in ("fill", "both"):
+                lines += _glyph_fill(loops, fsp)
         lines = [simplify(ln, tol) for ln in lines]      # once per character, not once per copy of it on the page
-        G.append((float(g.get("a", 0)) / 1000.0, loops, lines))
+        G.append((float(g.get("a", 0)) / 1000.0, loops, lines, mid))
     seq = np.array([int(i) for i in seq if 0 <= int(i) < len(G)], dtype=int)
     ink = np.array([bool(g[2]) for g in G])
     if not len(seq) or not ink[seq].any():
@@ -1388,7 +1398,7 @@ def chars(F, L):
     corners = np.array([[0, 0], [W, 0], [0, H], [W, H]], float)
     tn, td = corners @ n, corners @ d
     span = float(td.max() - td.min())
-    GI, U, V, ptr = [], [], [], 0
+    GI, U, V, ROW, ptr = [], [], [], [], 0
     m = int(span / float(step[seq].mean())) + 8
     for v in np.arange(tn.min() + asc * size, tn.max() + lead, lead):
         while True:                                      # the next characters of the text, enough to pass the end of the row
@@ -1407,10 +1417,11 @@ def chars(F, L):
         GI.append(gi)
         U.append(td.min() + x + shift[gi] * size)
         V.append(np.full(k, v))
+        ROW.append(np.full(k, len(ROW)))
         ptr = (ptr + k) % len(seq)
     if not GI:
         return none
-    GI, U, V = np.concatenate(GI), np.concatenate(U), np.concatenate(V)
+    GI, U, V, ROW = np.concatenate(GI), np.concatenate(U), np.concatenate(V), np.concatenate(ROW)
     at = lambda gx, gy: (U + size * gx)[:, None] * d + (V + size * gy)[:, None] * n       # em offsets from each character's origin -> page
     keep = ink[GI]
     for cx, cy in ((lo[GI, 0], lo[GI, 1]), (hi[GI, 0], lo[GI, 1]), (lo[GI, 0], hi[GI, 1]), (hi[GI, 0], hi[GI, 1])):
@@ -1428,6 +1439,47 @@ def chars(F, L):
     steps = max(2, int(L.get("steps", 6)))
     lv = np.rint(t * (steps - 1)).astype(int)
     org = at(np.zeros(len(GI)), np.zeros(len(GI)))
+    if draw == "single" and L.get("join"):
+        # joined-up writing: a run of characters next to each other on a row is one line. Each
+        # character is entered at its point nearest to where the one before it ended. Each group holds
+        # its tone level's part of every run, for the laser's one power per character (the way on to
+        # the next character goes with the earlier one); "whole" holds the runs uncut, for anything
+        # that draws the levels alike
+        by, whole, run, part, pen_at = {}, [], [], [], [None]
+
+        def close(nxt=None):
+            if part:
+                by.setdefault(int(lv[part[0][0]]), []).append(np.vstack([q for _, q in part] + ([nxt[:1]] if nxt is not None else [])))
+                part.clear()
+
+        def end():
+            close()
+            if run:
+                whole.append(np.vstack(run))
+                run.clear()
+            pen_at[0] = None
+        for i in range(len(GI)):
+            ok = bool(keep[i]) and "edges" in (G[GI[i]][3] or {})
+            if not ok or (run and ROW[i] != row):
+                end()
+            if not ok:
+                continue
+            come = None if pen_at[0] is None else ((pen_at[0] - org[i]) @ d / size, (pen_at[0] - org[i]) @ n / size)
+            r = centreline.route(G[GI[i]][3], come, tol)
+            if r is None:
+                end()
+                continue
+            q = org[i] + size * (r[:, 0, None] * d + r[:, 1, None] * n)
+            if part and lv[i] != lv[part[0][0]]:
+                close(q)
+            run.append(q)
+            part.append((i, q))
+            pen_at[0], row = q[-1], ROW[i]
+        end()
+        groups = [{"lines": by[k], "join_ok": None, "join_dist": 0.0, "level": k / (steps - 1), "simplified": True} for k in sorted(by)]
+        if groups:
+            groups[0]["whole"] = whole
+        return groups or none
     groups = []
     for k in range(steps):
         lines = []

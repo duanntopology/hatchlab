@@ -85,7 +85,7 @@ Open http://127.0.0.1:8765.
 | `spiral` | one Archimedean spiral or concentric rings from any centre; tone as wiggle size, or as breaks in light areas | `shape`, `mode`, `pitch`, `amp`, `wave_pitch`, `waveform`, `pulse_width`, `phase_jitter` (breaks radial moire; ~0.5), `cx`, `cy`, `turn`, `gamma`, `cutoff`, `seed` |
 | `contours` | topographic contour lines of a height field (the image itself, noise terrain, any field); optional index contours; `shade` lets tone pick how many levels show | `height`, `n_levels`, `h_blur`, `bold_every`, `shade`, `gamma`, `cutoff` |
 | `outline` | contour lines on their own layer: `levels` mode traces where tone crosses each level; `edges` mode draws sketch lines at local contrast; `weight` gives lines a weight that changes along them: heavier where darker (`tone`), outer edge heavy and inner lines light as in a technical drawing (`outer`), thick and thin like a pen nib (`nib`), or heavy everywhere (`even`), drawn as solid side-by-side passes or as a wave | `mode`, `levels`, `contrast`, `brightness`, `gamma`, `blur`, `detail`, `strength`, `weight`, `width`, `draw_as`, `taper`, `weight_gamma`, `inner`, `outer_above`, `nib_angle`, `wave_pitch`, `waveform`, `pulse_width` |
-| `chars` | rows of characters that fill the picture, in any font on the computer; the text starts again when it runs out. On the laser each character burns at one power, from the tone under it | `text`, `font`, `bold`, `italic`, `size`, `leading`, `tracking`, `angle`, `mono`, `draw` (outline/both/fill), `fill_sep`, `steps`, `cutoff` |
+| `chars` | rows of characters that fill the picture, in any font on the computer; the text starts again when it runs out. On the laser each character burns at one power, from the tone under it | `text`, `font`, `bold`, `italic`, `size`, `leading`, `tracking`, `angle`, `mono`, `draw` (outline/both/fill/single: one line down the middle of every stroke), `join` (with single: each word one unbroken line), `fill_sep`, `steps`, `cutoff` |
 
 **Clean-up, on every layer:** `smooth` (mm, Gaussian along each line; closed loops stay closed), `min_len` (mm, drops short fragments) and `simplify` (mm, Douglas-Peucker). Outline defaults are smooth 0.3 and min_len 2. Typical setup: outline on red layer 02 and hatch on black layer 00, with `recipes/outline_hatch.json` as the example.
 
@@ -193,8 +193,14 @@ along its length (`hatchlab.laser_power`), so any style can burn: darker tone = 
   - The page traces each character's outline from the browser's own drawing of it and puts the
     outlines in the recipe (`glyphs`, `seq`), so a saved recipe draws the same on a computer
     without the font. A recipe written by hand needs only `text`: a built-in font is used.
-  - *Draw*: outlines, outlines + fill lines, or fill lines only (*Fill line spacing*).
-    *Fixed width* gives every character the same cell.
+  - *Draw*: outlines, outlines + fill lines, fill lines only (*Fill line spacing*), or
+    **single line**: one line down the middle of every stroke, which turns any font into a
+    single-line font (the engine thins each character to its centre line). Plain, even fonts
+    come out cleanest. *Fixed width* gives every character the same cell.
+  - *Joined up* (with single line): each word is one unbroken line. Every character is drawn
+    without lifting, going back over a stroke where it has to, and is entered at the point
+    nearest to where the one before it ended. With a script font this is joined-up handwriting;
+    with a plain font it is a continuous-line drawing of the text. A space ends the line.
 - Run it on the laser's own LightBurn device ("GRBL"), laser module fitted, with LightBurn's
   Run GCode. Through pen_proxy every S becomes S0, so nothing burns there.
 - Test on scrap first: `recipes/laser_ramp.json` (100 × 20 mm, ten power steps).
